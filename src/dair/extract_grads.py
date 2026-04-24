@@ -48,23 +48,25 @@ def get_features_and_gradients(
     # we will compute second-order metrics/features from these later
     # second-order: e.g., perplexity, grad norm, seq-mean hidden states etc.
     out: dict[str, torch.Tensor | None] = {}
-    out["loss"] = loss.detach().cpu()
     for layername, layer_idx in layer_ids.items():
         h_state = hidden_states[layer_idx]
-        # 3D vector (batch, seq_len, hidden_dim)
-        out[f"feat_{layername}"] = h_state.detach().cpu()
+        # 3D vector (batch, seq_len, hidden_dim) -> (batch, hidden_dim)
+        out[f"feat_tokenmean_{layername}"] = h_state.mean(1).detach().cpu()
+        out[f"feat_tokenlast_{layername}"] = h_state[:, -1, :].detach().cpu()
 
         # gradients: similar to features, but may be None
         if h_state.grad is not None:
-            out[f"grad_{layername}"] = h_state.grad.detach().cpu()
+            out[f"grad_tokenmean_{layername}"] = h_state.grad.mean(1).detach().cpu()
+            out[f"grad_tokenlast_{layername}"] = h_state.grad[:, -1, :].detach().cpu()
         else:
-            out[f"grad_{layername}"] = None
+            out[f"grad_tokenmean_{layername}"] = None
+            out[f"grad_tokenlast_{layername}"] = None
 
     # logits are large, so we save second-order features derived from logits, e.g., entropy, El2N
     # logits (batch, seq_len, vocab_size)
     logits = outputs.logits
     # entropy per token: -sum(p * log p) over vocab, shape (batch, seq_len)
-    out["entropy"] = -(
+    entropy = -(
         (F.softmax(logits, dim=-1) * F.log_softmax(logits, dim=-1))
         .sum(dim=-1)
         .detach()
@@ -72,6 +74,7 @@ def get_features_and_gradients(
     )
 
     # labels (batch, seq_len)
+    el2n = None
     if (labels := inputs.get("labels")) is not None:
         # HuggingFace CausalLM convention: model shifts internally, so we match that
         # (batch, seq_len-1, vocab)
@@ -89,10 +92,14 @@ def get_features_and_gradients(
         el2n_per_token = (shift_probs - one_hot).norm(dim=-1)
 
         mask = (shift_labels != -100).float()
-        out["el2n"] = (
+        el2n = (
             ((el2n_per_token * mask).sum(dim=-1) / mask.sum(dim=-1).clamp(min=1))
             .detach()
             .cpu()
         )
 
-    return out
+    return {
+        "loss": loss.detach().cpu(),
+        "entropy": entropy,
+        "el2n": el2n,
+    } | out
