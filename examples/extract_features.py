@@ -25,9 +25,10 @@ def extract_primitives(
     max_dataset_samples: int | None = None,
     max_dataset_threshold: int | None = 60_000,
     batch_size: int = 1,
+    overwrite: bool = False,
 ):
-    if glob(get_save_path(model_path, dataset_path, subset, split, "*")):
-        exit(0)
+    if glob(get_save_path(model_path, dataset_path, subset, split, "*")) and not overwrite:
+        raise RuntimeError("Output already exist. Re-compute by passing --overwrite.")
 
     dataset = load_dataset_with_caution(
         dataset_path,
