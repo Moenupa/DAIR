@@ -78,7 +78,16 @@ def extract_primitives(
             # should not happen: some are good, some are None.
             warnings.warn(f"{stat_name}: some values are None.")
         else:
-            stat_list = torch.cat(stat_list, dim=0)  # ty:ignore[no-matching-overload]
+            # try to concat into single tensor for better IO
+            # fallback to list[tensor] if OOM or shape mismatch
+            try:
+                torch.save(torch.cat(stat_list, dim=0), file_path)  # ty:ignore[no-matching-overload]
+                continue
+            except Exception as e:
+                warnings.warn(
+                    f"{stat_name}: Failed to concat as single tensor."
+                    f" Saving list[tensor] instead. Error: {e}"
+                )
 
         torch.save(stat_list, file_path)
 

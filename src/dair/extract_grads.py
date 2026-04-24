@@ -65,10 +65,12 @@ def get_features_and_gradients(
     # logits are large, so we save second-order features derived from logits, e.g., entropy, El2N
     # logits (batch, seq_len, vocab_size)
     logits = outputs.logits
-    # entropy per token + sum all tokens: -sum(p * log p) over vocab -> (batch,)
+    # entropy per token + mean over all tokens:
+    # (batch, seq_len, vocab_size) -entropy-> (batch, seq_len) -mean-> (batch,)
     entropy = -(
         (F.softmax(logits, dim=-1) * F.log_softmax(logits, dim=-1))
         .sum(dim=-1)
+        .mean(dim=-1)
         .detach()
         .cpu()
     )
@@ -76,12 +78,15 @@ def get_features_and_gradients(
     # labels (batch, seq_len)
     # El2N: mean L2 norm of (softmax - one_hot) over valid tokens, shape (batch,)
     el2n = None
+    entropy_on_labels = None
     if (labels := inputs.get("labels")) is not None:
         # HuggingFace CausalLM convention: model shifts internally, so we match that
         # (batch, seq_len-1, vocab)
         shift_logits = logits[:, :-1, :].contiguous()
         # (batch, seq_len-1)
         shift_labels = labels[:, 1:].contiguous()
+        mask = (shift_labels != -100).float()
+        mask_count = mask.sum(dim=-1).clamp(min=1)
 
         # El2N: mean L2 norm of (softmax - one_hot) over valid tokens, shape (batch,)
         shift_probs = F.softmax(shift_logits, dim=-1)
@@ -89,14 +94,17 @@ def get_features_and_gradients(
         valid_labels[valid_labels == -100] = 0  # temp fill to avoid index error
         one_hot = F.one_hot(valid_labels, num_classes=shift_logits.shape[-1]).float()
         one_hot[shift_labels == -100] = 0.0
-        # (batch, seq_len-1)
+        # (batch, seq_len-1) -masked_mean-> (batch,)
         el2n_per_token = (shift_probs - one_hot).norm(dim=-1)
+        el2n = ((el2n_per_token * mask).sum(dim=-1) / mask_count).detach().cpu()
 
-        mask = (shift_labels != -100).float()
-        el2n = (
-            ((el2n_per_token * mask).sum(dim=-1) / mask.sum(dim=-1).clamp(min=1))
-            .detach()
-            .cpu()
+        # entropy on label tokens only: mask out -100 positions
+        # (batch, seq_len-1) -masked_mean-> (batch,)
+        entropy_per_token = -(shift_probs * F.log_softmax(shift_logits, dim=-1)).sum(
+            dim=-1
+        )
+        entropy_on_labels = (
+            ((entropy_per_token * mask).sum(dim=-1) / mask_count).detach().cpu()
         )
 
     # we have ensured batch_size=1
@@ -105,5 +113,6 @@ def get_features_and_gradients(
         # a few scalar scores of shape (batch_size,)
         "loss": loss.detach().cpu().view(-1),
         "entropy": entropy,
+        "entropy_on_labels": entropy_on_labels,
         "el2n": el2n,
     }
