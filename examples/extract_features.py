@@ -5,7 +5,6 @@ from glob import glob
 from math import ceil
 
 import torch
-from liger_kernel.transformers import apply_liger_kernel_to_qwen3_vl
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
@@ -16,8 +15,6 @@ from dair.extract_grads import get_features_and_gradients
 from dair.qwen3vl.format_msg import get_sft_inputs
 
 assert torch.cuda.is_available()
-
-apply_liger_kernel_to_qwen3_vl()
 
 
 def extract_primitives(
@@ -45,7 +42,8 @@ def extract_primitives(
         model_path,
         torch_dtype=torch.bfloat16,
         attn_implementation="flash_attention_2",
-        output_hidden_states=True,
+        # we have enforced it during model.forward() in get_features_and_gradients().
+        # output_hidden_states=True,
     )
     model.train()
     # model.gradient_checkpointing_enable()
@@ -70,25 +68,15 @@ def extract_primitives(
 
     for stat_name, stat_list in stats.items():
         if len(stat_list) == 0 or all(e is None for e in stat_list):
-            warnings.warn(
-                f"{stat_name}: first-order primitives are empty or all None."
-                " Skip saving."
-            )
+            warnings.warn(f"{stat_name}: values are empty or all None. Skip saving.")
             continue
 
         file_path = get_save_path(
             model_path, dataset_path, subset, split, f"{stat_name}.pt"
         )
-        if all(e is not None for e in stat_list):
-            # stack list[tensor(batch_size, ...)] -> tensor(num_samples, ...)
-            stat_list: torch.Tensor = torch.cat(stat_list, dim=0)  # ty:ignore[no-matching-overload]
-            # save it to torch file
-        else:
+        if any(e is None for e in stat_list):
             # should not happen: some are good, some are None.
-            warnings.warn(
-                f"{stat_name}: some first-order primitives are None."
-                " Saving as 'list[torch.Tensor | None]'."
-            )
+            warnings.warn(f"{stat_name}: some values are None.")
 
         torch.save(stat_list, file_path)
 
