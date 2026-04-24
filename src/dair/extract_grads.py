@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING
 
+import torch.nn.functional as F
+
 if TYPE_CHECKING:
     import torch
     from transformers import PreTrainedModel
@@ -9,6 +11,12 @@ def get_features_and_gradients(
     inputs: "dict[str, torch.Tensor]",
     model: "PreTrainedModel",  # e.g., Qwen3VLForConditionalGeneration
 ) -> "dict[str, torch.Tensor | None]":
+    # raise an error if batch_size > 1
+    if inputs["input_ids"].shape[0] > 1:
+        raise ValueError(
+            "Batch size > 1 is not supported in get_features_and_gradients()."
+        )
+
     inputs = {k: v.to(model.device) for k, v in inputs.items()}
     model.zero_grad()
     outputs = model(**inputs, output_hidden_states=True)
@@ -33,29 +41,58 @@ def get_features_and_gradients(
         "layer_n": num_layers - 1,
     }
 
-    # extract all first-order stuff, including:
+    # extract all first-order primitives per sample, including:
     # - hidden states
     # - gradients
-    # - logits & labels (and therefore loss)
+    # - loss (and in turn, perplexity)
     # we will compute second-order metrics/features from these later
-    # second-order: e.g., perplexity, El2N, grad norm, seq-mean hidden states etc.
-    res: dict[str, torch.Tensor | None] = {}
+    # second-order: e.g., perplexity, grad norm, seq-mean hidden states etc.
+    out: dict[str, torch.Tensor | None] = {}
+    out["loss"] = loss.detach().cpu()
     for layername, layer_idx in layer_ids.items():
         h_state = hidden_states[layer_idx]
         # 3D vector (batch, seq_len, hidden_dim)
-        res[f"feat_{layername}"] = h_state.detach().cpu()
+        out[f"feat_{layername}"] = h_state.detach().cpu()
 
         # gradients: similar to features, but may be None
         if h_state.grad is not None:
-            res[f"grad_{layername}"] = h_state.grad.detach().cpu()
+            out[f"grad_{layername}"] = h_state.grad.detach().cpu()
         else:
-            res[f"grad_{layername}"] = None
+            out[f"grad_{layername}"] = None
 
+    # logits are large, so we save second-order features derived from logits, e.g., entropy, El2N
     # logits (batch, seq_len, vocab_size)
-    res["logits"] = outputs.logits.detach().cpu()
+    logits = outputs.logits
+    # entropy per token: -sum(p * log p) over vocab, shape (batch, seq_len)
+    out["entropy"] = -(
+        (F.softmax(logits, dim=-1) * F.log_softmax(logits, dim=-1))
+        .sum(dim=-1)
+        .detach()
+        .cpu()
+    )
 
     # labels (batch, seq_len)
     if (labels := inputs.get("labels")) is not None:
-        res["labels"] = labels.detach().cpu()
+        # HuggingFace CausalLM convention: model shifts internally, so we match that
+        # (batch, seq_len-1, vocab)
+        shift_logits = logits[:, :-1, :].contiguous()
+        # (batch, seq_len-1)
+        shift_labels = labels[:, 1:].contiguous()
 
-    return res
+        # El2N: mean L2 norm of (softmax - one_hot) over valid tokens, shape (batch,)
+        shift_probs = F.softmax(shift_logits, dim=-1)
+        valid_labels = shift_labels.clone()
+        valid_labels[valid_labels == -100] = 0  # temp fill to avoid index error
+        one_hot = F.one_hot(valid_labels, num_classes=shift_logits.shape[-1]).float()
+        one_hot[shift_labels == -100] = 0.0
+        # (batch, seq_len-1)
+        el2n_per_token = (shift_probs - one_hot).norm(dim=-1)
+
+        mask = (shift_labels != -100).float()
+        out["el2n"] = (
+            ((el2n_per_token * mask).sum(dim=-1) / mask.sum(dim=-1).clamp(min=1))
+            .detach()
+            .cpu()
+        )
+
+    return out
