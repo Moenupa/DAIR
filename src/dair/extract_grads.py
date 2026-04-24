@@ -65,7 +65,7 @@ def get_features_and_gradients(
     # logits are large, so we save second-order features derived from logits, e.g., entropy, El2N
     # logits (batch, seq_len, vocab_size)
     logits = outputs.logits
-    # entropy per token: -sum(p * log p) over vocab, shape (batch, seq_len)
+    # entropy per token + sum all tokens: -sum(p * log p) over vocab -> (batch,)
     entropy = -(
         (F.softmax(logits, dim=-1) * F.log_softmax(logits, dim=-1))
         .sum(dim=-1)
@@ -74,6 +74,7 @@ def get_features_and_gradients(
     )
 
     # labels (batch, seq_len)
+    # El2N: mean L2 norm of (softmax - one_hot) over valid tokens, shape (batch,)
     el2n = None
     if (labels := inputs.get("labels")) is not None:
         # HuggingFace CausalLM convention: model shifts internally, so we match that
@@ -98,8 +99,11 @@ def get_features_and_gradients(
             .cpu()
         )
 
-    return {
-        "loss": loss.detach().cpu(),
+    # we have ensured batch_size=1
+    # feature/gradient vectors of shape (batch_size, hidden_dim)
+    return out | {
+        # a few scalar scores of shape (batch_size,)
+        "loss": loss.detach().cpu().view(-1),
         "entropy": entropy,
         "el2n": el2n,
-    } | out
+    }

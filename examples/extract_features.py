@@ -77,6 +77,8 @@ def extract_primitives(
         if any(e is None for e in stat_list):
             # should not happen: some are good, some are None.
             warnings.warn(f"{stat_name}: some values are None.")
+        else:
+            stat_list = torch.cat(stat_list, dim=0)  # ty:ignore[no-matching-overload]
 
         torch.save(stat_list, file_path)
 
