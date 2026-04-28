@@ -77,11 +77,13 @@ def test_ccs_distribution_coverage():
 
 def test_ccs_outliers_included():
     # scores from -100 to 200, but 5-95 percentile will be around 0-100
-    scores = np.concatenate([
-        np.array([-100, -50]),
-        np.arange(100, dtype=float),
-        np.array([150, 200])
-    ])
+    scores = np.concatenate(
+        [
+            np.array([-100, -50]),
+            np.arange(100, dtype=float),
+            np.array([150, 200]),
+        ]
+    )
     # Total samples: 104
     # Percentiles (5, 95) will exclude the extreme outliers
     mask = _ccs(scores, 10, bins=5, seed=0)
