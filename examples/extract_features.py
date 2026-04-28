@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
-from dair.constants import get_save_path
+from dair.cacheio import get_save_path
 from dair.dataio import load_dataset_with_caution
 from dair.extract_grads import get_features_and_gradients
 from dair.qwen3vl.format_msg import get_sft_inputs
@@ -27,7 +27,10 @@ def extract_primitives(
     batch_size: int = 1,
     overwrite: bool = False,
 ):
-    if glob(get_save_path(model_path, dataset_path, subset, split, "*")) and not overwrite:
+    if (
+        glob(get_save_path(model_path, dataset_path, subset, split, "*"))
+        and not overwrite
+    ):
         raise RuntimeError("Output already exist. Re-compute by passing --overwrite.")
 
     dataset = load_dataset_with_caution(

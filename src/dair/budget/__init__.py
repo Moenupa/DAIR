@@ -48,20 +48,16 @@ def assign_budget(
     )
 
     # CASE 1: Uniform Budget Allocation
-    if per_cluster_probs is None and per_sample_clusterid is None:
+    if per_cluster_probs is None:
         return logging_wrapper(
             before=per_cluster_samplecount,
             after=assign_budget_uniform(per_cluster_samplecount, budget),
         )
 
     # CASE 2: Score-Weighted Budget Allocation
-    if per_cluster_probs is None or per_sample_clusterid is None:
+    if len(per_cluster_probs) != len(per_cluster_samplecount):
         raise ValueError(
-            "Both per_cluster_probs and per_sample_clusterid must be provided for score-weighted budget assignment."
-        )
-    if len(per_cluster_probs) != len(per_sample_clusterid):
-        raise ValueError(
-            f"Length of per_cluster_probs ({len(per_cluster_probs)}) != per_sample_clusterid ({len(per_sample_clusterid)})."
+            f"Length of per_cluster_probs ({len(per_cluster_probs)}) != per_cluster_samplecount ({len(per_cluster_samplecount)})."
         )
 
     return logging_wrapper(
