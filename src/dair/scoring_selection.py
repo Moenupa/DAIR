@@ -1,10 +1,13 @@
 import math
 from enum import StrEnum, auto
-from itertools import pairwise
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .random_selection import _random
+
+if TYPE_CHECKING:
+    import torch
 
 
 class ScoreBasedSelection(StrEnum):
@@ -16,7 +19,7 @@ class ScoreBasedSelection(StrEnum):
 
 def score_based_selection(
     method: ScoreBasedSelection,
-    scores: np.ndarray,
+    scores: "torch.Tensor",
     budget: int,
     seed: int | None = None,
     ccs_bins: int = 50,
@@ -26,15 +29,16 @@ def score_based_selection(
     if budget >= len(scores):
         raise ValueError(f"Budget {budget} exceeds number of samples {len(scores)}.")
 
+    scores_np = scores.cpu().float().numpy()
     match method:
         case ScoreBasedSelection.top:
-            return _topk(scores, budget)
+            return _topk(scores_np, budget)
         case ScoreBasedSelection.bottom:
-            return _botk(scores, budget)
+            return _botk(scores_np, budget)
         case ScoreBasedSelection.mid:
-            return _midk(scores, budget)
+            return _midk(scores_np, budget)
         case ScoreBasedSelection.ccs:
-            return _ccs(scores, budget, bins=ccs_bins, seed=seed)
+            return _ccs(scores_np, budget, bins=ccs_bins, seed=seed)
         case _:
             raise ValueError(f"Unknown method: {method!r}")
 
@@ -87,21 +91,52 @@ def _ccs(
     if high == low:
         return _random(len(scores), budget, seed)
 
-    remaining = budget
-    per_bin_budget = math.ceil(budget / bins)
+    # Use digitize for efficient binning and to include outliers/boundaries correctly
+    bin_edges = np.linspace(low, high, bins + 1)
+    bin_indices = np.digitize(scores, bin_edges)
+    # np.digitize:
+    # 0: x < bin_edges[0]
+    # i: bin_edges[i-1] <= x < bin_edges[i]
+    # len(bin_edges): x >= bin_edges[-1]
 
+    remaining = budget
     selected: list[int] = []
-    bins_left = bins
-    for right, left in pairwise(np.linspace(high, low, bins + 1)):
-        candidates = [j for j, s in enumerate(scores) if left < s <= right]
+
+    # Iterate from high to low (bins down to 1)
+    for b in range(bins, 0, -1):
+        if remaining <= 0:
+            break
+
+        # Candidates in the current bin
+        if b == bins:
+            # Include right outliers in the top bin
+            candidate_indices = np.where(bin_indices >= bins)[0]
+        elif b == 1:
+            # Include left outliers in the bottom bin
+            candidate_indices = np.where(bin_indices <= 1)[0]
+        else:
+            candidate_indices = np.where(bin_indices == b)[0]
+
+        # Filter out already selected
+        # Convert selected to set for O(1) lookups
+        selected_set = set(selected)
+        candidates = [idx for idx in candidate_indices if idx not in selected_set]
+
+        if not candidates:
+            continue
+
+        per_bin_budget = math.ceil(remaining / b)
         take = min(per_bin_budget, len(candidates))
         selected.extend(rng.choice(candidates, size=take, replace=False))
         remaining -= take
-        if remaining <= 0:
-            break
-        bins_left -= 1
-        if bins_left > 0:
-            per_bin_budget = math.ceil(remaining / bins_left)
+
+    # Fallback to fill remaining budget from any unselected samples
+    if remaining > 0:
+        selected_set = set(selected)
+        others = [i for i in range(len(scores)) if i not in selected_set]
+        if others:
+            take = min(remaining, len(others))
+            selected.extend(rng.choice(others, size=take, replace=False))
 
     mask = np.zeros(len(scores), dtype=bool)
     mask[selected] = True

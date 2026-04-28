@@ -5,6 +5,7 @@ import torch
 import torch.nn.functional as F
 
 from .budget import assign_budget
+from .random_selection import RandomSelection, random_selection
 from .scoring_selection import ScoreBasedSelection, score_based_selection
 from .util import group_sampleid_by_clusterid
 
@@ -18,8 +19,8 @@ class ClusterAllocationStrategy(StrEnum):
 def select_cluster_stratified(
     per_sample_clusterid: torch.Tensor,
     budget: int | float,
-    scores: np.ndarray,
-    method: ScoreBasedSelection = ScoreBasedSelection.top,
+    method: ScoreBasedSelection | RandomSelection = RandomSelection.random,
+    scores: torch.Tensor | None = None,
     per_cluster_probs: torch.Tensor | None = None,
     bins: int = 50,
     seed: int | None = None,
@@ -53,15 +54,25 @@ def select_cluster_stratified(
     selection_mask = np.zeros(len(per_sample_clusterid), dtype=bool)
     for cluster_id, sample_idxs in per_cluster_sampleidx.items():
         cluster_budget = per_cluster_budget[cluster_id]
-        idx_np = sample_idxs.numpy()
         cluster_seed = None if seed is None else seed + cluster_id
 
-        cluster_scores = scores[idx_np]
-        local_mask = score_based_selection(
-            method, cluster_scores, cluster_budget, seed=cluster_seed, ccs_bins=bins
-        )
+        if method == RandomSelection.random:
+            local_mask = random_selection(
+                len(sample_idxs),
+                cluster_budget,
+                seed=cluster_seed,
+            )
+        else:
+            assert scores is not None, "Scores are required for non-random selection"
+            local_mask = score_based_selection(
+                method,
+                scores[sample_idxs],
+                cluster_budget,
+                seed=cluster_seed,
+                ccs_bins=bins,
+            )
 
-        selection_mask[idx_np[local_mask]] = True
+        selection_mask[sample_idxs[local_mask]] = True
 
     return selection_mask
 

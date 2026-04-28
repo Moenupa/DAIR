@@ -1,5 +1,6 @@
 import os
 import os.path as osp
+from glob import glob
 
 import torch
 
@@ -36,9 +37,16 @@ def parse_save_path(save_path: str) -> tuple[str, str, str, str, str]:
     return split, model_name, dataset_name, subset, filename
 
 
+def load_single_dir(s: str) -> dict[str, torch.Tensor]:
+    files = glob(f"{s}/*.pt")
+
+    return {
+        osp.basename(pt_file).rstrip(".pt"): torch.cat(torch.load(pt_file))
+        for pt_file in files
+    }
+
+
 def load_embeddings_or_scores(
-    pt_files: list[str],
-) -> tuple[list[str], list[int], torch.Tensor]:
-    tensors = [torch.load(pt_file) for pt_file in pt_files]
-    sizes = [len(tensor) for tensor in tensors]
-    return pt_files, sizes, torch.cat(tensors)
+    data_dirs: list[str],
+) -> dict[str, dict[str, torch.Tensor]]:
+    return {s: load_single_dir(s) for s in data_dirs}
