@@ -5,6 +5,8 @@ from datasets import Dataset, load_dataset
 
 from .constants import VERBOSE
 
+logger = logging.getLogger(__name__)
+
 
 def load_dataset_with_caution(
     dataset_path: str,
@@ -31,9 +33,9 @@ def load_dataset_with_caution(
             rng.choice(len(dataset), size=max_dataset_samples, replace=False)
         )
     if VERBOSE:
-        logging.info(
+        logger.info(
             f"Loaded dataset {dataset_path}~{subset}@{split} with {len(dataset)} samples."
         )
-        logging.info(dataset)
+        logger.info(dataset)
 
     return dataset

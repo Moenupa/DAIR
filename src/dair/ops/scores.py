@@ -1,7 +1,43 @@
 import numpy as np
+import torch
+import torch.nn.functional as F
 
 
-def calc_distribution_entropy(scores: np.ndarray, nbins: int = 50) -> float:
+def calc_scorebased_cluster_probs(
+    scores: torch.Tensor,
+    per_sample_clusterid: torch.Tensor,
+    cluster_centers: torch.Tensor,
+) -> torch.Tensor:
+    """Score-Based cluster probabilities.
+
+    Each cluster's probability is proportional to the std (the spread) of scores
+    of samples assigned to that cluster.
+
+    Args:
+        scores: (n_samples,) tensor of sample scores.
+        per_sample_clusterid: (n_samples,) integer tensor of cluster assignments.
+        cluster_centers: (n_clusters, dim) tensor of centroids.
+
+    Returns:
+        (n_clusters,) probability tensor (sums to 1).
+    """
+    n_clusters = len(cluster_centers)
+    device = scores.device
+
+    per_cluster_weights = torch.zeros(n_clusters, device=device)
+    for i in range(n_clusters):
+        idxs = (per_sample_clusterid == i).nonzero().squeeze(-1)
+        if len(idxs) == 0:
+            continue
+        per_cluster_weights[i] = scores[idxs].std()
+
+    sum_of_weights = per_cluster_weights.sum()
+    if sum_of_weights == 0:
+        return torch.ones(n_clusters, device=device) / n_clusters
+    return per_cluster_weights / sum_of_weights
+
+
+def calc_distribution_entropy(scores: torch.Tensor, nbins: int = 50) -> float:
     """Shannon entropy (bits) of the empirical distribution of scores.
 
     The distribution is estimated by binning the z-score-normalised values
@@ -14,10 +50,10 @@ def calc_distribution_entropy(scores: np.ndarray, nbins: int = 50) -> float:
     Returns:
         Shannon entropy in bits.
     """
-    x_std = np.std(scores)
+    x_std = torch.std(scores).item()
     if x_std == 0:
         return 0.0
-    scores = (scores - np.mean(scores)) / x_std
+    scores = F.normalize(scores, dim=0).cpu().float().numpy()
 
     bins = np.linspace(-4 * x_std, 4 * x_std, nbins)
     counts = np.zeros(nbins)
@@ -31,7 +67,7 @@ def calc_distribution_entropy(scores: np.ndarray, nbins: int = 50) -> float:
 
 
 def select_scoretype_by_highest_entropy(
-    per_scoretype_scores: dict[str, np.ndarray], idxs: np.ndarray | None = None
+    per_scoretype_scores: dict[str, torch.Tensor], idxs: torch.Tensor | None = None
 ) -> str:
     """Return the score key whose distribution has the highest entropy.
 
@@ -50,8 +86,7 @@ def select_scoretype_by_highest_entropy(
 
     best_scoretype, best_ent = None, None
     for k, v in per_scoretype_scores.items():
-        v_sub = v[idxs] if idxs is not None else v
-        ent = calc_distribution_entropy(v_sub)
+        ent = calc_distribution_entropy(v[idxs] if idxs is not None else v)
         if best_ent is None or ent > best_ent:
             best_ent = ent
             best_scoretype = k

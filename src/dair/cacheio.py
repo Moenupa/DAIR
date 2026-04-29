@@ -1,10 +1,18 @@
+import logging
 import os
 import os.path as osp
+import re
+import warnings
+from collections import Counter, defaultdict
 from glob import glob
+from itertools import chain
 
 import torch
+from tqdm.contrib.concurrent import process_map
 
-from .constants import CACHE_DIR, sanitize_splitname
+from .constants import CACHE_DIR, VERBOSE, sanitize_splitname
+
+logger = logging.getLogger(__name__)
 
 
 def get_save_path(
@@ -29,24 +37,116 @@ def get_save_path(
 
 
 def parse_save_path(save_path: str) -> tuple[str, str, str, str, str]:
+    """Parse save path into breadcrumbs.
+
+    Args:
+        save_path (str): path to parse. E.g., .cache/train/Qwen/Qwen3-VL-4B-Instruct/dataset/subset/feat_layer_mid.pt
+
+    Raises:
+        ValueError: if path does not match expected format.
+
+    Returns:
+        tuple[str, str, str, str, str]: split, model_name, dataset_name, subset, filename
+    """
     parts = save_path.split("/")
-    if len(parts) < 7:
+    if len(parts) < 6:
         raise ValueError(f"Invalid save path: {save_path!r}")
 
-    split, model_name, _, dataset_name, subset, filename = parts[-6:]
-    return split, model_name, dataset_name, subset, filename
+    split, model_name, model_id, dataset_name, subset, filename = parts[-6:]
+    return split, model_name, dataset_name, subset, filename.rstrip(".pt")
 
 
-def load_single_dir(s: str) -> dict[str, torch.Tensor]:
-    files = glob(f"{s}/*.pt")
+def load_single_file(save_path: str) -> torch.Tensor:
+    val = torch.load(save_path)
+    if not isinstance(val, torch.Tensor):
+        warnings.warn(f"Expected torch.Tensor but got {type(val)}. {save_path!r}")
 
-    return {
-        osp.basename(pt_file).rstrip(".pt"): torch.cat(torch.load(pt_file))
-        for pt_file in files
-    }
+    return val
+
+
+def find_files(dir_or_file: str) -> list[str]:
+    if osp.isfile(dir_or_file):
+        return [dir_or_file]
+    if osp.isdir(dir_or_file):
+        return glob(f"{dir_or_file}/**/*.pt", recursive=True)
+
+    raise ValueError(f"Expected dir or file, got {dir_or_file!r}.")
+
+
+def load_embedding_from_dataset(
+    hf_path: str,
+    subset: str,
+    split: str = "train",
+    embedding_key: str = "embedding",
+):
+    from datasets import load_dataset
+
+    ds = load_dataset(hf_path, subset, split=split)
+    if embedding_key not in ds.column_names:
+        raise ValueError(f"Embedding key {embedding_key!r} not found in dataset columns: {ds.column_names}")
+    return torch.tensor(ds[embedding_key])
 
 
 def load_embeddings_or_scores(
-    data_dirs: list[str],
+    cache_dirs_or_files: list[str] | None = None,
+    path_incl_regex: list[str] | None = None,
+    path_excl_regex: list[str] | None = None,
 ) -> dict[str, dict[str, torch.Tensor]]:
-    return {s: load_single_dir(s) for s in data_dirs}
+    cache_files = (
+        chain.from_iterable(find_files(d) for d in cache_dirs_or_files)
+        if cache_dirs_or_files
+        else find_files(f"{CACHE_DIR}/train")
+    )
+    if path_incl_regex:
+        cache_files = filter(
+            lambda p: any(re.search(r, p) for r in path_incl_regex), cache_files
+        )
+    if path_excl_regex:
+        cache_files = filter(
+            lambda p: not any(re.search(r, p) for r in path_excl_regex),
+            cache_files,
+        )
+    # for tqdm to len() it
+    cache_files = list(cache_files)
+
+    results = process_map(
+        load_single_file,
+        cache_files,
+        chunksize=len(cache_files) // 20 + 1,
+        max_workers=16,
+    )
+    out = defaultdict(dict)
+    for filepath, val in zip(cache_files, results):
+        _, model_name, dataset_name, subset, filename = parse_save_path(filepath)
+        dirname = f"{model_name}/{dataset_name}@{subset}"
+        out[dirname][filename] = val
+
+    # post init for embedding values, and perplexity based on loss
+    for k, v in out.items():
+        if "embedding" not in v:
+            dataset_name, subset = k.split("/")[1].split("@")
+            v["embedding"] = load_embedding_from_dataset(
+                hf_path=f"Moenupa/{dataset_name}",
+                subset=subset,
+            )
+        if "loss" in v and "perplexity" not in v:
+            v["perplexity"] = torch.exp(v["loss"])
+
+    if VERBOSE:
+        first_val = next(iter(out.values()))
+        logger.info(f"Loaded {len(cache_files)} files into {len(out)} real clusters:")
+        for real_cluster_name, real_cluster_values in out.items():
+            logger.info(
+                f"- {real_cluster_name} ({len(real_cluster_values['embedding'])})"
+            )
+
+        logger.info("First Cluster has score types:")
+        for score_k, score_val in first_val.items():
+            logger.info(
+                f"- {score_k}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"
+            )
+
+        logger.info(f"Model Count: {Counter(k.split('/')[0] for k in out.keys())}")
+        logger.info(f"Dataset Count: {Counter(k.split('/')[-1] for k in out.keys())}")
+
+    return dict(out)

@@ -8,6 +8,8 @@ from ..util import num_sample_by_clusterid
 from .uniform import assign_budget_uniform
 from .weighted import assign_budget_weighted
 
+logger = logging.getLogger(__name__)
+
 
 def assign_budget(
     per_sample_clusterid: torch.Tensor,
@@ -70,7 +72,8 @@ def assign_budget(
 
 def logging_wrapper(before: dict, after: dict):
     if VERBOSE:
-        logging.info(f"Before budget assignment: {before}")
-        logging.info(f"After budget assignment: {after}")
+        logger.info("Budget Allocation")
+        logger.info(f"- before: {before}")
+        logger.info(f"- after: {after}")
 
     return after

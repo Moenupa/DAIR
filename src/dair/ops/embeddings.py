@@ -1,6 +1,8 @@
 import torch
 from sklearn.cluster import MiniBatchKMeans
 
+from ..constants import SEED
+
 DEFAULT_KMEANS_BATCH_SIZE = 8192
 
 
@@ -8,7 +10,7 @@ def kmeans(
     embeddings: torch.Tensor,
     n_clusters: int,
     batch_size: int = DEFAULT_KMEANS_BATCH_SIZE,
-    seed: int | None = None,
+    seed: int | None = None
 ) -> MiniBatchKMeans:
     """Fit a MiniBatchKMeans model on the given embeddings.
 
@@ -22,7 +24,7 @@ def kmeans(
         MiniBatchKMeans: Fitted KMeans model with labels_ and cluster_centers_ attributes.
     """
     kms = MiniBatchKMeans(
-        n_clusters=n_clusters, batch_size=batch_size, random_state=seed
+        n_clusters=n_clusters, batch_size=batch_size, random_state=seed or SEED
     )
     kms.fit(embeddings.cpu().float().numpy())
     return kms
@@ -97,7 +99,7 @@ def calc_divbased_priority_cluster_probs(
     n_clusters = len(cluster_centers)
     device = embeddings.device
 
-    raw = torch.zeros(n_clusters, device=device)
+    per_cluster_weights = torch.zeros(n_clusters, device=device)
     for i in range(n_clusters):
         idxs = (per_sample_clusterid == i).nonzero().squeeze(-1)
         if len(idxs) == 0:
@@ -108,9 +110,9 @@ def calc_divbased_priority_cluster_probs(
         inter = torch.mean(
             torch.linalg.vector_norm(cluster_centers - cluster_centers[i], dim=-1)
         )
-        raw[i] = intra * inter
+        per_cluster_weights[i] = intra * inter
 
-    total = raw.sum()
-    if total == 0:
+    sum_of_weights = per_cluster_weights.sum()
+    if sum_of_weights == 0:
         return torch.ones(n_clusters, device=device) / n_clusters
-    return raw / total
+    return per_cluster_weights / sum_of_weights

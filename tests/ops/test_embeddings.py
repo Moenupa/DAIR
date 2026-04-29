@@ -1,6 +1,6 @@
 import torch
 
-from dair.from_embeddings import (
+from dair.ops.embeddings import (
     calc_divbased_priority_cluster_probs,
     calc_prototypicality_scores,
     get_cluster_ids_and_centers,

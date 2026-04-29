@@ -1,6 +1,10 @@
+import logging
 import os
 
+logging.basicConfig(level=logging.INFO)
+
 CACHE_DIR = os.getenv("CACHE_DIR", ".cache")
+SEED = int(os.getenv("SEED", "42"))
 
 
 def sanitize_splitname(

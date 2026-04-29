@@ -1,6 +1,6 @@
 import numpy as np
 
-from dair.scoring_selection import (
+from dair.selection.scoring import (
     _botk,
     _ccs,
     _midk,

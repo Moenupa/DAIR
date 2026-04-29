@@ -1,104 +1,115 @@
-"""Visualisation helpers for selection and clustering results."""
+import logging
+import os
+import os.path as osp
 
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+
+from .cacheio import parse_save_path
+from .constants import SEED, VERBOSE
+
+logger = logging.getLogger(__name__)
 
 
-def plot_tsne_selection(
+def get_1d_gt_labels_from_path(paths: list[str]) -> list[str]:
+    models = []
+    datasets = []
+    for path in paths:
+        _, model_name, dataset_name, subset, _ = parse_save_path(path)
+        models.append(model_name)
+        datasets.append(f"{dataset_name}@{subset}")
+
+    if len(set(models)) == 1:
+        return datasets
+    if len(set(datasets)) == 1:
+        return models
+    raise RuntimeError(
+        f"Cannot determine a 1D labels from paths: {paths}."
+        " Expected exactly 1 value from either"
+        f" 1. models {set(models)}, 2. datasets {set(datasets)}."
+    )
+
+
+def compute_tsne(
     embeddings: np.ndarray,
-    selection_mask: np.ndarray,
-    labels: list[str] | None = None,
-    save_to: str = "tsne_selection.png",
-    save_h: int = 10,
-    save_w: int = 10,
     pca_kwargs: dict | None = None,
     tsne_kwargs: dict | None = None,
-    seed: int = 42,
-) -> None:
-    """t-SNE map highlighting selected vs unselected samples.
-
-    Args:
-        embeddings (np.ndarray): array of shape (n_samples, dim) containing the embeddings to project.
-        selection_mask (np.ndarray): boolean mask of length n_samples, True for selected samples.
-        labels (list[str] | None, optional): optional per-sample string labels (e.g. source dataset name)
-            used to colour-code the unselected background points. Defaults to None.
-        save_to (str, optional): where to save the PNG. Defaults to "tsne_selection.png".
-        save_h (int, optional): height of the saved PNG in inches. Defaults to 10.
-        save_w (int, optional): width of the saved PNG in inches. Defaults to 10.
-        pca_kwargs (dict | None, optional): extra keyword arguments forwarded to :class:`sklearn.decomposition.PCA`. Defaults to None.
-        tsne_kwargs (dict | None, optional): extra keyword arguments forwarded to :class:`sklearn.manifold.TSNE`. Defaults to None.
-        seed (int, optional): random state for TSNE. Defaults to 42.
-    """
-    from sklearn.decomposition import PCA
-    from sklearn.manifold import TSNE
-
+) -> np.ndarray:
     pca_kwargs: dict = (
         pca_kwargs
         or {
             "n_components": 50,
             "svd_solver": "randomized",
         }
-    ) | {"random_state": seed}
+    ) | {"random_state": SEED}
+    if VERBOSE:
+        logger.info(f"Running PCA with {pca_kwargs}")
     embeddings = PCA(**pca_kwargs).fit_transform(embeddings)
 
-    tsne_kwargs: dict = (tsne_kwargs or {}) | {"random_state": seed, "n_jobs": -1}
+    tsne_kwargs: dict = (tsne_kwargs or {}) | {"random_state": SEED, "n_jobs": -1}
+    if VERBOSE:
+        logger.info(f"Running t-SNE with {tsne_kwargs}")
     coords = TSNE(n_components=2, **tsne_kwargs).fit_transform(embeddings)
+    return coords
 
-    mask_sel = selection_mask
-    mask_unsel = ~mask_sel
+
+def plot_tsne_against_selection(
+    embeddings: np.ndarray,
+    save_to: str,
+    selection_mask: np.ndarray | None = None,
+    fake_labels: list[str] | None = None,
+    gt_labels: list[str] | None = None,
+    save_h: int | float = 8,
+    save_w: int | float = 8,
+    dot_size: int = 16,
+    dot_alpha: float = 0.125,
+    pca_kwargs: dict | None = None,
+    tsne_kwargs: dict | None = None,
+) -> None:
+    """t-SNE map highlighting selected vs unselected samples.
+
+    Args:
+        embeddings (np.ndarray): array of shape (n_samples, dim) containing the embeddings to project.
+        save_to (str, optional): where to save the figure.
+        selection_mask (np.ndarray): boolean mask of length n_samples, True for selected samples.
+        fake_labels (list[str] | None, optional):
+            optional per-sample clustering labels to style the points. Defaults to None.
+        gt_labels (list[str] | None, optional):
+            optional per-sample string gt labels to color the points. Defaults to None.
+        save_h (int, optional): height of the saved figure in inches. Defaults to 8.
+        save_w (int, optional): width of the saved figure in inches. Defaults to 8.
+        dot_size (int, optional): size of the scatter points. Defaults to 16.
+        dot_alpha (float, optional): alpha for the scatter points. Defaults to 0.125.
+        pca_kwargs (dict | None, optional): Extra keyword arguments forwarded to :class:`sklearn.decomposition.PCA`. Defaults to None.
+        tsne_kwargs (dict | None, optional): Extra keyword arguments forwarded to :class:`sklearn.manifold.TSNE`. Defaults to None.
+    """
+    coords = compute_tsne(embeddings, pca_kwargs=pca_kwargs, tsne_kwargs=tsne_kwargs)
 
     fig, ax = plt.subplots(figsize=(save_w, save_h))
-
-    if labels is not None:
-        unique_labels = sorted(set(labels))
-        palette = sns.color_palette("tab10", len(unique_labels))
-        label_to_color = dict(zip(unique_labels, palette))
-        colors_unsel = [label_to_color[labels[i]] for i in np.where(mask_unsel)[0]]
-        ax.scatter(
-            coords[mask_unsel, 0],
-            coords[mask_unsel, 1],
-            c=colors_unsel,
-            s=6,
-            alpha=0.25,
-            linewidths=0,
-            label=None,
-        )
-        # legend proxies for label groups
-        for lbl, col in label_to_color.items():
-            ax.scatter([], [], c=[col], s=20, label=lbl, alpha=0.6)
-    else:
-        ax.scatter(
-            coords[mask_unsel, 0],
-            coords[mask_unsel, 1],
-            c="steelblue",
-            s=6,
-            alpha=0.25,
-            linewidths=0,
-            label="unselected",
-        )
-
-    ax.scatter(
-        coords[mask_sel, 0],
-        coords[mask_sel, 1],
-        c="crimson",
-        s=12,
-        alpha=0.7,
-        linewidths=0,
-        label=f"selected ({selection_mask.sum()})",
-        zorder=3,
+    sns.scatterplot(
+        x=coords[:, 0],
+        y=coords[:, 1],
+        hue=gt_labels,
+        style=fake_labels,
+        s=dot_size,
+        alpha=dot_alpha,
+        linewidth=0,
+        edgecolor="none",
+        ax=ax,
     )
 
-    ax.legend(markerscale=2, fontsize=8, loc="best")
-    ax.set_title(
-        f"t-SNE  –  {selection_mask.sum()} / {len(embeddings)} selected",
-        fontsize=11,
-    )
-    ax.axis("off")
-    fig.tight_layout()
-    fig.savefig(save_to, dpi=150)
+    # fix legends: dont respect alpha, always opaque
+    handles, labels = ax.get_legend_handles_labels()
+    for handle in handles:
+        handle.set_alpha(1.0)
+    ax.legend(handles=handles, labels=labels, loc="best")
+
+    os.makedirs(osp.dirname(save_to), exist_ok=True)
+    fig.savefig(save_to, bbox_inches="tight", dpi=300)
     plt.close(fig)
-    print(f"Saved {save_to}")
 
 
 def plot_cluster_gt_heatmap(

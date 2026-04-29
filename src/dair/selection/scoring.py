@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .random_selection import _random
+from .random import _random
 
 if TYPE_CHECKING:
     import torch
