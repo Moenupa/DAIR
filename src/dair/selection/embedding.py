@@ -1,11 +1,5 @@
-from enum import StrEnum, auto
-
 import torch
 import torch.nn.functional as F
-
-
-class EmbeddingBasedSelection(StrEnum):
-    semdedup = auto()
 
 
 def semdedup(

@@ -4,7 +4,7 @@ check_dirs := src tests examples
 
 # uvx with fallback, e.g.: 1. `uvx ruff check` 2. `ruff check`
 TOOL := $(shell command -v uv >/dev/null 2>&1 && echo "uvx" || echo "")
-RUN := $(shell command -v uv >/dev/null 2>&1 && echo "uv run" || echo "")
+RUN := $(shell command -v uv >/dev/null 2>&1 && echo "uv run --env-file .env --no-sync" || echo "")
 
 style-check:
 	$(TOOL) ruff check $(check_dirs)
@@ -18,4 +18,7 @@ quality:
 	$(TOOL) ty check $(check_dirs)
 
 test:
-	$(RUN) pytest tests -n auto --import-mode=importlib
+	$(RUN) pytest tests -n 8 --import-mode=importlib
+
+progress:
+	$(RUN) prep/progress.py

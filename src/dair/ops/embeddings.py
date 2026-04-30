@@ -10,7 +10,7 @@ def kmeans(
     embeddings: torch.Tensor,
     n_clusters: int,
     batch_size: int = DEFAULT_KMEANS_BATCH_SIZE,
-    seed: int | None = None
+    seed: int | None = None,
 ) -> MiniBatchKMeans:
     """Fit a MiniBatchKMeans model on the given embeddings.
 

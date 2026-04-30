@@ -11,6 +11,7 @@ import torch
 from tqdm.contrib.concurrent import process_map
 
 from .constants import CACHE_DIR, VERBOSE, sanitize_splitname
+from .dataio import load_dataset_by_partialID
 
 logger = logging.getLogger(__name__)
 
@@ -74,17 +75,30 @@ def find_files(dir_or_file: str) -> list[str]:
 
 
 def load_embedding_from_dataset(
-    hf_path: str,
-    subset: str,
-    split: str = "train",
+    dataset_id: str,
+    split="train",
     embedding_key: str = "embedding",
 ):
-    from datasets import load_dataset
+    dataset_id = dataset_id.split("/")[-1]
+    cache_path = (
+        f"{CACHE_DIR}/precomputed_embedding/{dataset_id}/{split}/{embedding_key}.pt"
+    )
+    if osp.exists(cache_path):
+        if VERBOSE:
+            logger.info(f"Loading pre-computed embedding from cache: {cache_path!r}")
 
-    ds = load_dataset(hf_path, subset, split=split)
+        return torch.load(cache_path)
+
+    ds = load_dataset_by_partialID(dataset_id, split=split)
     if embedding_key not in ds.column_names:
-        raise ValueError(f"Embedding key {embedding_key!r} not found in dataset columns: {ds.column_names}")
-    return torch.tensor(ds[embedding_key])
+        raise ValueError(
+            f"Embedding key {embedding_key!r} not found in dataset columns: {ds.column_names}"
+        )
+
+    out = torch.tensor(ds[embedding_key])
+    os.makedirs(osp.dirname(cache_path), exist_ok=True)
+    torch.save(out, cache_path)
+    return out
 
 
 def load_embeddings_or_scores(
@@ -113,7 +127,8 @@ def load_embeddings_or_scores(
         load_single_file,
         cache_files,
         chunksize=len(cache_files) // 20 + 1,
-        max_workers=16,
+        max_workers=8,
+        desc="Loading embeddings/scores from *.pt",
     )
     out = defaultdict(dict)
     for filepath, val in zip(cache_files, results):
@@ -124,11 +139,7 @@ def load_embeddings_or_scores(
     # post init for embedding values, and perplexity based on loss
     for k, v in out.items():
         if "embedding" not in v:
-            dataset_name, subset = k.split("/")[1].split("@")
-            v["embedding"] = load_embedding_from_dataset(
-                hf_path=f"Moenupa/{dataset_name}",
-                subset=subset,
-            )
+            v["embedding"] = load_embedding_from_dataset(k)
         if "loss" in v and "perplexity" not in v:
             v["perplexity"] = torch.exp(v["loss"])
 
@@ -140,7 +151,7 @@ def load_embeddings_or_scores(
                 f"- {real_cluster_name} ({len(real_cluster_values['embedding'])})"
             )
 
-        logger.info("First Cluster has score types:")
+        logger.info("Loaded first cluster has values:")
         for score_k, score_val in first_val.items():
             logger.info(
                 f"- {score_k}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"

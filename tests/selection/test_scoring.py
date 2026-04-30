@@ -4,20 +4,8 @@ from dair.selection.scoring import (
     _botk,
     _ccs,
     _midk,
-    _random,
     _topk,
 )
-
-
-def test_select_random_count():
-    mask = _random(1000, 100, seed=0)
-    assert mask.sum() == 100
-
-
-def test_select_random_reproducible():
-    a = _random(200, 50, seed=42)
-    b = _random(200, 50, seed=42)
-    assert np.array_equal(a, b)
 
 
 def test_select_topk_picks_lowest():

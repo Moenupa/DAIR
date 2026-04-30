@@ -1,23 +1,32 @@
 import logging
+from enum import StrEnum, auto
 
 import numpy as np
 import torch
 
 from ..budget import assign_budget
+from ..constants import VERBOSE
 from ..util import group_sampleid_by_clusterid
-from .embedding import EmbeddingBasedSelection, semdedup
-from .random import RandomSelection, random_selection
-from .scoring import ScoreBasedSelection, score_based_selection
+from .embedding import semdedup
+from .random import random_selection
+from .scoring import score_based_selection
 
 logger = logging.getLogger(__name__)
+
+
+class IntraClusterSelection(StrEnum):
+    random = auto()
+    semdedup = auto()
+    top = auto()
+    bottom = auto()
+    mid = auto()
+    ccs = auto()
 
 
 def select_cluster_stratified(
     per_sample_clusterid: torch.Tensor,
     budget: int | float,
-    method: ScoreBasedSelection
-    | RandomSelection
-    | EmbeddingBasedSelection = RandomSelection.random,
+    method: IntraClusterSelection = IntraClusterSelection.random,
     scores: torch.Tensor | None = None,
     embeddings: torch.Tensor | None = None,
     per_cluster_probs: torch.Tensor | None = None,
@@ -55,28 +64,29 @@ def select_cluster_stratified(
         cluster_budget = per_cluster_budget[cluster_id]
         cluster_seed = None if seed is None else seed + cluster_id
 
-        if method == RandomSelection.random:
+        if method == IntraClusterSelection.random:
             local_mask = random_selection(
                 len(local_idxs),
                 cluster_budget,
                 seed=cluster_seed,
             )
-        elif method == EmbeddingBasedSelection.semdedup:
+        elif method == IntraClusterSelection.semdedup:
             assert embeddings is not None, "Embeddings are required for semdedup"
             local_mask = semdedup(embeddings[local_idxs], cluster_budget)
         else:
             assert scores is not None, "Scores are required for non-random selection"
             local_mask = score_based_selection(
-                method,
+                method,  # ty:ignore[invalid-argument-type]
                 scores[local_idxs],
                 cluster_budget,
                 seed=cluster_seed,
                 ccs_bins=bins,
             )
 
-        logger.info(
-            f"Cluster {cluster_id}: budget={cluster_budget}, selected={local_mask.sum()}"
-        )
+        if VERBOSE:
+            logger.info(
+                f"Cluster {cluster_id}: budget={cluster_budget}, selected={local_mask.sum()}"
+            )
 
         selection_mask[local_idxs[local_mask]] = True
 

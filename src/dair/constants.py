@@ -1,7 +1,12 @@
 import logging
 import os
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    format="[%(levelname)s|%(asctime)s] %(filename)s:%(lineno)s >> %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+    level=logging.INFO,
+)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 CACHE_DIR = os.getenv("CACHE_DIR", ".cache")
 SEED = int(os.getenv("SEED", "42"))

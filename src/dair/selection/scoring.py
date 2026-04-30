@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .random import _random
+from .random import random_selection
 
 if TYPE_CHECKING:
     import torch
@@ -89,7 +89,7 @@ def _ccs(
     low = float(np.percentile(scores, 5))
     high = float(np.percentile(scores, 95))
     if high == low:
-        return _random(len(scores), budget, seed)
+        return random_selection(len(scores), budget, seed)
 
     # Use digitize for efficient binning and to include outliers/boundaries correctly
     bin_edges = np.linspace(low, high, bins + 1)
