@@ -1,12 +1,16 @@
 import logging
-from enum import StrEnum, auto
 from itertools import chain
 
 import torch
 import typer
 from datasets import concatenate_datasets
 
-from dair.cacheio import load_embeddings_or_scores
+from dair.cacheio import (
+    EmbeddingTypes,
+    ProbTypes,
+    ScoreTypes,
+    load_embeddings_or_scores,
+)
 from dair.dataio import load_dataset_by_partialID
 from dair.ops.embeddings import (
     calc_divbased_priority_cluster_probs,
@@ -18,33 +22,6 @@ from dair.selection import (
     IntraClusterSelection,
     select_cluster_stratified,
 )
-
-
-class EmbeddingTypes(StrEnum):
-    """All supported embedding‑type identifiers."""
-
-    feat_tokenlast_layer_0 = auto()
-    feat_tokenlast_layer_mid = auto()
-    feat_tokenlast_layer_n = auto()
-    feat_tokenmean_layer_0 = auto()
-    feat_tokenmean_layer_mid = auto()
-    feat_tokenmean_layer_n = auto()
-    grad_tokenlast_layer_0 = auto()
-    grad_tokenlast_layer_mid = auto()
-    grad_tokenlast_layer_n = auto()
-    grad_tokenmean_layer_0 = auto()
-    grad_tokenmean_layer_mid = auto()
-    grad_tokenmean_layer_n = auto()
-
-
-class ScoreTypes(StrEnum):
-    """All supported score‑type identifiers."""
-
-    el2n = auto()
-    entropy_on_labels = auto()
-    entropy = auto()
-    loss = auto()
-
 
 logger = logging.getLogger(__name__)
 
@@ -80,12 +57,10 @@ def main(
     # prob type for weighted budget allocation, e.g. cluster-wise mean or std of scores
     # can be either score or embedding
     # None means uniform budget allocation
-    prob_type: EmbeddingTypes | None = None,
-    # prob_type: EmbeddingTypes | ScoreTypes | None = None,
+    prob_type: ProbTypes | None = None,
     method: IntraClusterSelection = IntraClusterSelection.random,
-    plot: bool = True,
-    plot_to: str | None = None,
-    save_to: str | None = None,
+    plot_dir: str | None = None,
+    save_dir: str | None = None,
 ):
     # {model_name_and_data_name: {statistic_name: value}}
     per_model_stats = load_embeddings_or_scores(paths, incl, excl)
@@ -132,22 +107,33 @@ def main(
         per_cluster_probs=cluster_probs,
     )
 
-    if save_to is not None:
+    exp_name = f"{method.name}_{embedding_type.name}"
+    if score_type is not None:
+        exp_name += f"_sc{score_type.name}"
+    if prob_type is not None:
+        exp_name += f"_prob{prob_type.name}"
+
+    if save_dir is not None:
         global_dataset = concatenate_datasets(
             [load_dataset_by_partialID(k) for k in per_model_stats.keys()]
         )
+        logger.info(f"Loaded original dataset {len(global_dataset)}")
         # apply selection mask to global dataset and save
-        global_dataset.select(selection_mask.nonzero()[0]).save_to_disk(save_to)
+        global_dataset = global_dataset.select(selection_mask.nonzero()[0])
+        logger.info(
+            f"Saving selection {len(global_dataset)} to {save_dir}/dataset.{exp_name}"
+        )
+        global_dataset.save_to_disk(f"{save_dir}/dataset.{exp_name}")
 
-    if plot:
+    if plot_dir is not None:
         plot_tsne_against_selection(
             embeddings=embeddings.cpu().float().numpy(),
-            save_to=plot_to or "fig/selection_tmp.jpg",
+            save_to=f"{plot_dir}/selection.{exp_name}.jpg",
             selection_mask=selection_mask,
             fake_labels=per_sample_clusterid.cpu().numpy(),
             # use gt_size_per_model for gt labels
             gt_labels=list(
-                chain.from_iterable([k] * v for k, v in gt_size_per_model.items())
+                chain.from_iterable([k.split("/")[-1]] * v for k, v in gt_size_per_model.items())
             ),
         )
 

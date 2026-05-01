@@ -22,9 +22,9 @@ def sanitize_splitname(
     raise ValueError(f"Unknown split: {split!r}. Expected one of {valid_names}.")
 
 
-def is_env_enabled(env_var: str) -> bool:
+def is_env_enabled(env_var: str, default: str = "") -> bool:
     """Check if an environment variable is set to a truthy value."""
-    return os.getenv(env_var, "").lower() in ("1", "true", "yes")
+    return os.getenv(env_var, default).lower() in ("1", "true", "yes")
 
 
 VERBOSE = is_env_enabled("VERBOSE")

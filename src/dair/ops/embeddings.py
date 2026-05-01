@@ -55,28 +55,6 @@ def get_cluster_ids_and_centers(
     return per_sample_clusterid, cluster_centers
 
 
-def calc_prototypicality_scores(
-    embeddings: torch.Tensor,
-    per_sample_clusterid: torch.Tensor,
-    cluster_centers: torch.Tensor,
-) -> torch.Tensor:
-    """Distance of each sample from its cluster centroid.
-
-    Smaller = more prototypical (closer to cluster center).
-
-    Args:
-        embeddings: (n_samples, dim) tensor of sample embeddings.
-        per_sample_clusterid: (n_samples,) integer tensor of cluster assignments.
-        cluster_centers: (n_clusters, dim) tensor of cluster centroids.
-
-    Returns:
-        (n_samples,) tensor of L2 distances to the assigned centroid.
-    """
-    return torch.linalg.vector_norm(
-        embeddings - cluster_centers[per_sample_clusterid], dim=-1
-    )
-
-
 def calc_divbased_priority_cluster_probs(
     embeddings: torch.Tensor,
     per_sample_clusterid: torch.Tensor,

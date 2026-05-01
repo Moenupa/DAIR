@@ -104,7 +104,7 @@ def plot_tsne_against_selection(
         x=coords[:, 0],
         y=coords[:, 1],
         hue=gt_labels,
-        style=fake_labels,
+        # style=fake_labels,
         s=dot_size,
         alpha=dot_alpha,
         linewidth=0,
@@ -113,16 +113,14 @@ def plot_tsne_against_selection(
     )
 
     if selection_mask is not None:
-        # Draw selected points on top with higher emphasis
-        sns.scatterplot(
+        ax.scatter(
             x=coords[selection_mask, 0],
             y=coords[selection_mask, 1],
-            color="red",
-            marker="*",
-            s=dot_size * 2,
-            alpha=1.0,
+            s=dot_size,
+            facecolors="none",
+            edgecolors="black",
+            linewidths=0.2,
             label="Selected",
-            ax=ax,
         )
 
     # fix legends: dont respect alpha, always opaque

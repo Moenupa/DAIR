@@ -2,7 +2,6 @@ import torch
 
 from dair.ops.embeddings import (
     calc_divbased_priority_cluster_probs,
-    calc_prototypicality_scores,
     get_cluster_ids_and_centers,
     kmeans,
 )
@@ -67,41 +66,6 @@ def test_get_cluster_ids_reproducible():
     ids_b, centers_b = get_cluster_ids_and_centers(emb, n_clusters=5, seed=7)
     assert torch.equal(ids_a, ids_b)
     assert torch.allclose(centers_a, centers_b)
-
-
-# --- calc_prototypicality_scores ---
-
-
-def test_prototypicality_shape():
-    emb = make_embeddings(n=50, dim=4)
-    ids, centers = get_cluster_ids_and_centers(emb, n_clusters=5, seed=0)
-    scores = calc_prototypicality_scores(emb, ids, centers)
-    assert scores.shape == (50,)
-
-
-def test_prototypicality_non_negative():
-    emb = make_embeddings(n=50, dim=4)
-    ids, centers = get_cluster_ids_and_centers(emb, n_clusters=5, seed=0)
-    scores = calc_prototypicality_scores(emb, ids, centers)
-    assert (scores >= 0).all()
-
-
-def test_prototypicality_zero_for_centroid():
-    """A point exactly at its cluster centroid should have distance 0."""
-    centers = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
-    # two samples that are exactly the cluster centers
-    emb = centers.clone()
-    ids = torch.tensor([0, 1])
-    scores = calc_prototypicality_scores(emb, ids, centers)
-    assert torch.allclose(scores, torch.zeros(2))
-
-
-def test_prototypicality_known_distance():
-    centers = torch.tensor([[0.0, 0.0]])
-    emb = torch.tensor([[3.0, 4.0]])  # L2 distance = 5
-    ids = torch.tensor([0])
-    scores = calc_prototypicality_scores(emb, ids, centers)
-    assert torch.allclose(scores, torch.tensor([5.0]))
 
 
 # --- calc_divbased_priority_cluster_probs ---

@@ -4,6 +4,7 @@ import os.path as osp
 import re
 import warnings
 from collections import Counter, defaultdict
+from enum import StrEnum, auto
 from glob import glob
 from itertools import chain
 
@@ -14,6 +15,51 @@ from .constants import CACHE_DIR, VERBOSE, sanitize_splitname
 from .dataio import load_dataset_by_partialID
 
 logger = logging.getLogger(__name__)
+
+
+class EmbeddingTypes(StrEnum):
+    """All supported embedding‑type identifiers."""
+
+    feat_tokenlast_layer_0 = auto()
+    feat_tokenlast_layer_mid = auto()
+    feat_tokenlast_layer_n = auto()
+    feat_tokenmean_layer_0 = auto()
+    feat_tokenmean_layer_mid = auto()
+    feat_tokenmean_layer_n = auto()
+    grad_tokenmean_layer_0 = auto()
+    grad_tokenmean_layer_mid = auto()
+    grad_tokenmean_layer_n = auto()
+    embedding = auto()
+
+
+class ScoreTypes(StrEnum):
+    """All supported score‑type identifiers."""
+
+    el2n = auto()
+    entropy_on_labels = auto()
+    entropy = auto()
+    loss = auto()
+    perplexity = auto()
+
+
+class ProbTypes(StrEnum):
+    """All supported probability‑type identifiers."""
+
+    feat_tokenlast_layer_0 = auto()
+    feat_tokenlast_layer_mid = auto()
+    feat_tokenlast_layer_n = auto()
+    feat_tokenmean_layer_0 = auto()
+    feat_tokenmean_layer_mid = auto()
+    feat_tokenmean_layer_n = auto()
+    grad_tokenmean_layer_0 = auto()
+    grad_tokenmean_layer_mid = auto()
+    grad_tokenmean_layer_n = auto()
+    embedding = auto()
+
+    el2n = auto()
+    entropy_on_labels = auto()
+    entropy = auto()
+    perplexity = auto()
 
 
 def get_save_path(
