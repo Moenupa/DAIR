@@ -120,7 +120,7 @@ class CachePath:
             prepare_dir=False,
         )
         out = glob(glob_pattern)
-        if VERBOSE:
+        if VERBOSE and not exactly_one:
             logger.info(
                 f"Searching model_name={model_name!r}, model_id={model_id!r}, dataset_name={dataset_name!r}, subset={subset!r}, filename={filename!r}, split={split!r} found {len(out)} files."
             )
