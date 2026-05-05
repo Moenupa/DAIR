@@ -29,3 +29,11 @@ def test_load_embeddings_or_scores_types(sample_out: dict, eb_or_score_type: str
             f"Missing {eb_or_score_type} for {model_name}/{dataset_id}"
         )
         assert len(eb_or_scores[eb_or_score_type]) == len(eb_or_scores["loss"])
+
+
+if __name__ == "__main__":
+    out = load_embeddings_or_scores(
+        [".cache/train/hf:imagenet-r_train:iconqa_train:pathvqa_train"],
+        path_incl_regex=[".*PathVQA.*", ".*IconQA.*"],
+        max_workers=0,
+    )

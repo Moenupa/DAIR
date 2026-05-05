@@ -11,8 +11,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
-from dair.cacheio import get_save_path, parse_save_path
-from dair.constants import CACHE_DIR
+from dair.cacheio import CachePath
 from dair.dataio import load_dataset_with_caution
 from dair.extract_grads import get_features_and_gradients
 from dair.qwen3vl.format_msg import get_sft_inputs
@@ -31,7 +30,11 @@ def extract_primitives(
     overwrite: bool = False,
 ):
     if (
-        glob(get_save_path(model_path, dataset_path, subset, split, "*"))
+        glob(
+            CachePath.prepare_save_to(
+                model_path, dataset_path, subset, split, "*", prepare_dir=False
+            )
+        )
         and not overwrite
     ):
         raise RuntimeError("Output already exist. Re-compute by passing --overwrite.")
@@ -78,8 +81,8 @@ def extract_primitives(
             warnings.warn(f"{stat_name}: values are empty or all None. Skip saving.")
             continue
 
-        file_path = get_save_path(
-            model_path, dataset_path, subset, split, f"{stat_name}.pt"
+        file_path = CachePath.prepare_save_to(
+            model_path, dataset_path, subset, split, stat_name
         )
         if any(e is None for e in stat_list):
             # should not happen: some are good, some are None.
@@ -99,11 +102,11 @@ def extract_primitives(
         torch.save(stat_list, file_path)
 
 
-def get_breadcrumbs(glob_pattern: str):
-    for i in sorted(glob(glob_pattern, recursive=True)):
-        split, model_name, dataset_name, subset, filename = parse_save_path(i)
+def get_breadcrumbs(filepaths: list[str]):
+    for i in filepaths:
+        _, model_name, model_id, dataset_name, subset, _ = CachePath.parse_save_path(i)
         # a tuple of (model, dataset)
-        yield model_name, f"{dataset_name}@{subset}"
+        yield f"{model_name}/{model_id}", f"{dataset_name}@{subset}"
 
 
 def print_progress():
@@ -112,13 +115,12 @@ def print_progress():
     pd.set_option("display.max_columns", None)
     pd.set_option("display.float_format", lambda x: f"{x:.0f}")
 
-    for subdir in glob(f"{CACHE_DIR}/t*"):
-        df = pd.DataFrame(
-            data=get_breadcrumbs(f"{subdir}/**/*.pt"), columns=["model", subdir]
-        )
+    for split in ["train", "test"]:
+        filepaths = CachePath.find_by_search(split=split)
+        df = pd.DataFrame(data=get_breadcrumbs(filepaths), columns=["model", split])
         pivot = df.assign(count=1).pivot_table(
             index="model",
-            columns=subdir,
+            columns=split,
             values="count",
             aggfunc="sum",
         )

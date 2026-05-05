@@ -57,6 +57,7 @@ def main(
     method2: IntraClusterSelection | None = None,
     plot_dir: str | None = None,
     save_dir: str | None = None,
+    save_alias: str = "replay",
 ):
     exp_name = f"{method.name}.{embedding_type.name}"
     if score_type is not None:
@@ -90,9 +91,9 @@ def main(
         # apply selection mask to global dataset and save
         global_dataset = global_dataset.select(selection_mask.nonzero()[0])
         logger.info(
-            f"Saving selection {len(global_dataset)} to {save_dir}/dataset.{exp_name}"
+            f"Saving selection {len(global_dataset)} to {save_dir}/{save_alias}.{exp_name}"
         )
-        global_dataset.save_to_disk(f"{save_dir}/dataset.{exp_name}")
+        global_dataset.save_to_disk(f"{save_dir}/{save_alias}.{exp_name}")
 
     # gt labels = [key] * len(value) for each model
     gt_labels = list(

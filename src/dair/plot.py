@@ -1,6 +1,4 @@
 import logging
-import os
-import os.path as osp
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -8,7 +6,7 @@ import seaborn as sns
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 
-from .cacheio import parse_save_path
+from .cacheio import CachePath, prepare_save_dir
 from .constants import SEED, VERBOSE
 
 logger = logging.getLogger(__name__)
@@ -18,7 +16,7 @@ def get_1d_gt_labels_from_path(paths: list[str]) -> list[str]:
     models = []
     datasets = []
     for path in paths:
-        _, model_name, dataset_name, subset, _ = parse_save_path(path)
+        _, model_name, _, dataset_name, subset, _ = CachePath.parse_save_path(path)
         models.append(model_name)
         datasets.append(f"{dataset_name}@{subset}")
 
@@ -129,8 +127,7 @@ def plot_tsne_against_selection(
         handle.set_alpha(1.0)
     ax.legend(handles=handles, labels=labels, loc="best")
 
-    if save_dir := osp.dirname(save_to):
-        os.makedirs(save_dir, exist_ok=True)
+    prepare_save_dir(save_to)
 
     if VERBOSE:
         logger.info(f"Saving t-SNE plot to {save_to!r} with size {save_w}x{save_h}in.")
@@ -184,8 +181,7 @@ def plot_cluster_gt_heatmap(
     ax.set_xlabel("Cluster")
     ax.set_ylabel("Ground Truth")
 
-    if save_dir := osp.dirname(save_to):
-        os.makedirs(save_dir, exist_ok=True)
+    prepare_save_dir(save_to)
 
     if VERBOSE:
         logger.info(f"Saving Cluster v.s. GT plot to {save_to!r}.")
