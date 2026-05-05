@@ -1,15 +1,18 @@
+import sys
 import warnings
 from collections import defaultdict
 from functools import partial
 from glob import glob
 from math import ceil
 
+import pandas as pd
 import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
-from dair.cacheio import get_save_path
+from dair.cacheio import get_save_path, parse_save_path
+from dair.constants import CACHE_DIR
 from dair.dataio import load_dataset_with_caution
 from dair.extract_grads import get_features_and_gradients
 from dair.qwen3vl.format_msg import get_sft_inputs
@@ -96,7 +99,40 @@ def extract_primitives(
         torch.save(stat_list, file_path)
 
 
+def get_breadcrumbs(glob_pattern: str):
+    for i in sorted(glob(glob_pattern, recursive=True)):
+        split, model_name, dataset_name, subset, filename = parse_save_path(i)
+        # a tuple of (model, dataset)
+        yield model_name, f"{dataset_name}@{subset}"
+
+
+def print_progress():
+    pd.set_option("display.width", None)
+    pd.set_option("display.max_colwidth", None)
+    pd.set_option("display.max_columns", None)
+    pd.set_option("display.float_format", lambda x: f"{x:.0f}")
+
+    for subdir in glob(f"{CACHE_DIR}/t*"):
+        df = pd.DataFrame(
+            data=get_breadcrumbs(f"{subdir}/**/*.pt"), columns=["model", subdir]
+        )
+        pivot = df.assign(count=1).pivot_table(
+            index="model",
+            columns=subdir,
+            values="count",
+            aggfunc="sum",
+        )
+        if pivot.empty:
+            continue
+
+        print(pivot, end="\n\n")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 1:
+        print_progress()
+        exit(0)
+
     import typer
 
     typer.run(extract_primitives)

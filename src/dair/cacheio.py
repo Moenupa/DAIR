@@ -9,6 +9,7 @@ from glob import glob
 from itertools import chain
 
 import torch
+from tqdm import tqdm
 from tqdm.contrib.concurrent import process_map
 
 from .constants import CACHE_DIR, VERBOSE, sanitize_splitname
@@ -120,6 +121,28 @@ def find_files(dir_or_file: str) -> list[str]:
     raise ValueError(f"Expected dir or file, got {dir_or_file!r}.")
 
 
+def file_incl_excl(
+    cache_dirs_or_files: list[str] | None = None,
+    path_incl_regex: list[str] | None = None,
+    path_excl_regex: list[str] | None = None,
+) -> list[str]:
+    cache_files = (
+        chain.from_iterable(find_files(d) for d in cache_dirs_or_files)
+        if cache_dirs_or_files
+        else find_files(f"{CACHE_DIR}/train")
+    )
+    if path_incl_regex:
+        cache_files = filter(
+            lambda p: any(re.search(r, p) for r in path_incl_regex), cache_files
+        )
+    if path_excl_regex:
+        cache_files = filter(
+            lambda p: not any(re.search(r, p) for r in path_excl_regex),
+            cache_files,
+        )
+    return list(cache_files)
+
+
 def load_embedding_from_dataset(
     dataset_id: str,
     split="train",
@@ -151,41 +174,29 @@ def load_embeddings_or_scores(
     cache_dirs_or_files: list[str] | None = None,
     path_incl_regex: list[str] | None = None,
     path_excl_regex: list[str] | None = None,
-) -> dict[str, dict[str, torch.Tensor]]:
-    cache_files = (
-        chain.from_iterable(find_files(d) for d in cache_dirs_or_files)
-        if cache_dirs_or_files
-        else find_files(f"{CACHE_DIR}/train")
-    )
-    if path_incl_regex:
-        cache_files = filter(
-            lambda p: any(re.search(r, p) for r in path_incl_regex), cache_files
-        )
-    if path_excl_regex:
-        cache_files = filter(
-            lambda p: not any(re.search(r, p) for r in path_excl_regex),
-            cache_files,
-        )
-    # for tqdm to len() it
-    cache_files = list(cache_files)
+    max_workers: int = 8,
+) -> dict[tuple[str, str], dict[EmbeddingTypes | ScoreTypes | ProbTypes, torch.Tensor]]:
+    cache_files = file_incl_excl(cache_dirs_or_files, path_incl_regex, path_excl_regex)
 
-    results = process_map(
-        load_single_file,
-        cache_files,
-        chunksize=len(cache_files) // 20 + 1,
-        max_workers=8,
-        desc="Loading embeddings/scores from *.pt",
-    )
-    out = defaultdict(dict)
+    if max_workers == 0:
+        results = list(map(load_single_file, tqdm(cache_files)))
+    else:
+        results = process_map(
+            load_single_file,
+            cache_files,
+            chunksize=len(cache_files) // 20 + 1,
+            max_workers=max_workers,
+            desc="Loading embeddings/scores from *.pt",
+        )
+    out: dict[tuple[str, str], dict[str, torch.Tensor]] = defaultdict(dict)
     for filepath, val in zip(cache_files, results):
         _, model_name, dataset_name, subset, filename = parse_save_path(filepath)
-        dirname = f"{model_name}/{dataset_name}@{subset}"
-        out[dirname][filename] = val
+        out[(model_name, f"{dataset_name}@{subset}")][filename] = val
 
     # post init for embedding values, and perplexity based on loss
-    for k, v in out.items():
+    for (_, dataset_id), v in out.items():
         if "embedding" not in v:
-            v["embedding"] = load_embedding_from_dataset(k)
+            v["embedding"] = load_embedding_from_dataset(dataset_id)
         if "loss" in v and "perplexity" not in v:
             v["perplexity"] = torch.exp(v["loss"])
 
@@ -203,7 +214,7 @@ def load_embeddings_or_scores(
                 f"- {score_k}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"
             )
 
-        logger.info(f"Model Count: {Counter(k.split('/')[0] for k in out.keys())}")
-        logger.info(f"Dataset Count: {Counter(k.split('/')[-1] for k in out.keys())}")
+        logger.info(f"Model Count: {Counter(k[0] for k in out.keys())}")
+        logger.info(f"Dataset Count: {Counter(k[1] for k in out.keys())}")
 
-    return dict(out)
+    return dict(out)  # ty:ignore[invalid-return-type]

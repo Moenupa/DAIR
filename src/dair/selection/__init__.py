@@ -5,7 +5,13 @@ import numpy as np
 import torch
 
 from ..budget import assign_budget
+from ..cacheio import EmbeddingTypes, ProbTypes, ScoreTypes
 from ..constants import VERBOSE
+from ..ops import (
+    calc_divbased_priority_cluster_probs,
+    calc_scorebased_cluster_probs,
+    get_cluster_ids_and_centers,
+)
 from ..util import group_sampleid_by_clusterid
 from .embedding import semdedup
 from .random import random_selection
@@ -15,10 +21,10 @@ logger = logging.getLogger(__name__)
 
 
 class IntraClusterSelection(StrEnum):
-    random = auto()
+    rand = auto()
     semdedup = auto()
     top = auto()
-    bottom = auto()
+    bot = auto()
     mid = auto()
     ccs = auto()
 
@@ -26,7 +32,7 @@ class IntraClusterSelection(StrEnum):
 def select_cluster_stratified(
     per_sample_clusterid: torch.Tensor,
     budget: int | float,
-    method: IntraClusterSelection = IntraClusterSelection.random,
+    method: IntraClusterSelection = IntraClusterSelection.rand,
     scores: torch.Tensor | None = None,
     embeddings: torch.Tensor | None = None,
     per_cluster_probs: torch.Tensor | None = None,
@@ -64,7 +70,7 @@ def select_cluster_stratified(
         cluster_budget = per_cluster_budget[cluster_id]
         cluster_seed = None if seed is None else seed + cluster_id
 
-        if method == IntraClusterSelection.random:
+        if method == IntraClusterSelection.rand:
             local_mask = random_selection(
                 len(local_idxs),
                 cluster_budget,
@@ -91,3 +97,56 @@ def select_cluster_stratified(
         selection_mask[local_idxs[local_mask]] = True
 
     return selection_mask
+
+
+def select_samples_by_clustering(
+    per_model_stats: dict[
+        tuple[str, str], dict[EmbeddingTypes | ScoreTypes | ProbTypes, torch.Tensor]
+    ],
+    budget: int | float,
+    n_clusters: int,
+    method: IntraClusterSelection = IntraClusterSelection.rand,
+    # embeddings of shape (n_samples, embedding_dim)
+    embedding_type: EmbeddingTypes = EmbeddingTypes.grad_tokenmean_layer_n,
+    # scores of shape (n_samples,)
+    score_type: ScoreTypes | None = None,
+    prob_type: ProbTypes | None = None,
+) -> tuple[torch.Tensor, np.ndarray]:
+    embeddings = torch.cat([v[embedding_type] for v in per_model_stats.values()])
+    scores = (
+        torch.cat([v[score_type] for v in per_model_stats.values()])
+        if score_type is not None
+        else None
+    )
+
+    # 1. cluster into fake labels, n_clusters as a hyperparam
+    per_sample_clusterid, per_cluster_centeroid = get_cluster_ids_and_centers(
+        embeddings, n_clusters=n_clusters
+    )
+    cluster_probs: torch.Tensor | None = None
+    if prob_type is not None:
+        # load source values for calculating probs
+        cluster_probs = torch.cat([v[prob_type] for v in per_model_stats.values()])
+        # then calculate according to type of source
+        if prob_type in ScoreTypes:
+            cluster_probs = calc_scorebased_cluster_probs(
+                cluster_probs, per_sample_clusterid, per_cluster_centeroid
+            )
+        elif prob_type in EmbeddingTypes:
+            cluster_probs = calc_divbased_priority_cluster_probs(
+                cluster_probs, per_sample_clusterid, per_cluster_centeroid
+            )
+        else:
+            raise ValueError(f"Unsupported prob_type: {prob_type}")
+
+    # 2. selection samples by method
+    # and returns a global selection mask (i.e. all datasets combined)
+    selection_mask = select_cluster_stratified(
+        per_sample_clusterid=per_sample_clusterid,
+        budget=budget,
+        method=method,
+        scores=scores,
+        embeddings=embeddings,
+        per_cluster_probs=cluster_probs,
+    )
+    return per_sample_clusterid, selection_mask

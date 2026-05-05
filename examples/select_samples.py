@@ -12,15 +12,10 @@ from dair.cacheio import (
     load_embeddings_or_scores,
 )
 from dair.dataio import load_dataset_by_partialID
-from dair.ops.embeddings import (
-    calc_divbased_priority_cluster_probs,
-    get_cluster_ids_and_centers,
-)
-from dair.ops.scores import calc_scorebased_cluster_probs
-from dair.plot import plot_tsne_against_selection
+from dair.plot import plot_cluster_gt_heatmap, plot_tsne_against_selection
 from dair.selection import (
     IntraClusterSelection,
-    select_cluster_stratified,
+    select_samples_by_clustering,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,64 +53,38 @@ def main(
     # can be either score or embedding
     # None means uniform budget allocation
     prob_type: ProbTypes | None = None,
-    method: IntraClusterSelection = IntraClusterSelection.random,
+    method: IntraClusterSelection = IntraClusterSelection.rand,
+    method2: IntraClusterSelection | None = None,
     plot_dir: str | None = None,
     save_dir: str | None = None,
 ):
+    exp_name = f"{method.name}.{embedding_type.name}"
+    if score_type is not None:
+        exp_name += f".sc{score_type.name}"
+    if prob_type is not None:
+        exp_name += f".prob{prob_type.name}"
+    logger.info(f"Running experiment: {exp_name}")
+
     # {model_name_and_data_name: {statistic_name: value}}
     per_model_stats = load_embeddings_or_scores(paths, incl, excl)
-
-    gt_size_per_model = {k: len(v["el2n"]) for k, v in per_model_stats.items()}
-
-    # but online learning setting assumes we do not have GT labels
-    # instead, we only have fake labels by clustering
-    embeddings = torch.cat([v[embedding_type] for v in per_model_stats.values()])
-    scores = (
-        torch.cat([v[score_type] for v in per_model_stats.values()])
-        if score_type is not None
-        else None
-    )
-
-    # 1. cluster into fake labels, n_clusters as a hyperparam
-    per_sample_clusterid, per_cluster_centeroid = get_cluster_ids_and_centers(
-        embeddings, n_clusters=n_clusters
-    )
-    cluster_probs: torch.Tensor | None = None
-    if prob_type is not None:
-        # load source values for calculating probs
-        cluster_probs = torch.cat([v[prob_type] for v in per_model_stats.values()])
-        # then calculate according to type of source
-        if prob_type in ScoreTypes:
-            cluster_probs = calc_scorebased_cluster_probs(
-                cluster_probs, per_sample_clusterid, per_cluster_centeroid
-            )
-        elif prob_type in EmbeddingTypes:
-            cluster_probs = calc_divbased_priority_cluster_probs(
-                cluster_probs, per_sample_clusterid, per_cluster_centeroid
-            )
-        else:
-            raise ValueError(f"Unsupported prob_type: {prob_type}")
-
-    # 2. selection samples by method
-    # and returns a global selection mask (i.e. all datasets combined)
-    selection_mask = select_cluster_stratified(
-        per_sample_clusterid=per_sample_clusterid,
+    per_sample_clusterid, selection_mask = select_samples_by_clustering(
+        per_model_stats=per_model_stats,
         budget=budget,
+        n_clusters=n_clusters,
         method=method,
-        scores=scores,
-        embeddings=embeddings,
-        per_cluster_probs=cluster_probs,
+        embedding_type=embedding_type,
+        score_type=score_type,
+        prob_type=prob_type,
     )
 
-    exp_name = f"{method.name}_{embedding_type.name}"
-    if score_type is not None:
-        exp_name += f"_sc{score_type.name}"
-    if prob_type is not None:
-        exp_name += f"_prob{prob_type.name}"
+    embeddings = torch.cat([v[embedding_type] for v in per_model_stats.values()])
 
     if save_dir is not None:
         global_dataset = concatenate_datasets(
-            [load_dataset_by_partialID(k) for k in per_model_stats.keys()]
+            [
+                load_dataset_by_partialID(dataset_id)
+                for _, dataset_id in per_model_stats.keys()
+            ]
         )
         logger.info(f"Loaded original dataset {len(global_dataset)}")
         # apply selection mask to global dataset and save
@@ -125,16 +94,24 @@ def main(
         )
         global_dataset.save_to_disk(f"{save_dir}/dataset.{exp_name}")
 
+    # gt labels = [key] * len(value) for each model
+    gt_labels = list(
+        chain.from_iterable(
+            [k[1]] * len(v[ScoreTypes.el2n]) for k, v in per_model_stats.items()
+        )
+    )
     if plot_dir is not None:
         plot_tsne_against_selection(
             embeddings=embeddings.cpu().float().numpy(),
             save_to=f"{plot_dir}/selection.{exp_name}.jpg",
             selection_mask=selection_mask,
-            fake_labels=per_sample_clusterid.cpu().numpy(),
-            # use gt_size_per_model for gt labels
-            gt_labels=list(
-                chain.from_iterable([k.split("/")[-1]] * v for k, v in gt_size_per_model.items())
-            ),
+            gt_labels=gt_labels,
+        )
+        plot_cluster_gt_heatmap(
+            n_clusters=n_clusters,
+            fake_labels=per_sample_clusterid.tolist(),
+            gt_labels=gt_labels,
+            save_to=f"{plot_dir}/cluster.{exp_name}.jpg",
         )
 
 

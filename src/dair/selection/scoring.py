@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 class ScoreBasedSelection(StrEnum):
     top = auto()
-    bottom = auto()
+    bot = auto()
     mid = auto()
     ccs = auto()
 
@@ -33,7 +33,7 @@ def score_based_selection(
     match method:
         case ScoreBasedSelection.top:
             return _topk(scores_np, budget)
-        case ScoreBasedSelection.bottom:
+        case ScoreBasedSelection.bot:
             return _botk(scores_np, budget)
         case ScoreBasedSelection.mid:
             return _midk(scores_np, budget)

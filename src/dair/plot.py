@@ -129,8 +129,8 @@ def plot_tsne_against_selection(
         handle.set_alpha(1.0)
     ax.legend(handles=handles, labels=labels, loc="best")
 
-    if osp.dirname(save_to):
-        os.makedirs(osp.dirname(save_to), exist_ok=True)
+    if save_dir := osp.dirname(save_to):
+        os.makedirs(save_dir, exist_ok=True)
 
     if VERBOSE:
         logger.info(f"Saving t-SNE plot to {save_to!r} with size {save_w}x{save_h}in.")
@@ -140,9 +140,10 @@ def plot_tsne_against_selection(
 
 
 def plot_cluster_gt_heatmap(
-    cluster_labels: np.ndarray,
-    gt_labels: np.ndarray | list[str],
-    output_path: str = "cluster_vs_gt.png",
+    n_clusters: int,
+    fake_labels: list[str],
+    gt_labels: list[str],
+    save_to: str,
 ) -> None:
     """Heatmap of cluster assignment vs ground-truth labels.
 
@@ -150,20 +151,17 @@ def plot_cluster_gt_heatmap(
     Cell values show the fraction of that GT class found in each cluster.
 
     Args:
-        cluster_labels: (n_samples,) integer array of predicted cluster IDs.
+        n_clusters: number of clusters (i.e. unique values in fake_labels).
+        fake_labels: (n_samples,) integer array of predicted cluster IDs.
         gt_labels: (n_samples,) array of ground-truth class labels (int or str).
-        output_path: Where to save the PNG.
+        save_to: where to save the figure.
     """
-    gt_arr = np.asarray(gt_labels)
-    unique_gt = sorted(set(gt_arr.tolist()))
-    n_gt = len(unique_gt)
-    gt_to_row = {g: i for i, g in enumerate(unique_gt)}
+    gt_to_row = {g: i for i, g in enumerate(sorted(set(gt_labels)))}
+    n_gt = len(gt_to_row)
 
-    n_clusters = int(cluster_labels.max()) + 1
     contingency = np.zeros((n_gt, n_clusters), dtype=int)
-    for g, c in zip(gt_arr, cluster_labels):
+    for g, c in zip(gt_labels, fake_labels):
         contingency[gt_to_row[g], int(c)] += 1
-
     row_sums = contingency.sum(axis=1, keepdims=True)
     contingency_norm = np.divide(
         contingency,
@@ -172,20 +170,25 @@ def plot_cluster_gt_heatmap(
         out=np.zeros_like(contingency, dtype=float),
     )
 
-    fig, ax = plt.subplots(figsize=(max(8, n_clusters), max(4, n_gt)))
+    fig, ax = plt.subplots(figsize=(n_clusters, n_gt))
     sns.heatmap(
         contingency_norm,
         annot=True,
         fmt=".2f",
         xticklabels=[f"C{i}" for i in range(n_clusters)],
-        yticklabels=[str(g) for g in unique_gt],
+        yticklabels=[str(g) for g in gt_to_row.keys()],
         ax=ax,
         vmin=0,
         vmax=1,
     )
     ax.set_xlabel("Cluster")
     ax.set_ylabel("Ground Truth")
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=150)
+
+    if save_dir := osp.dirname(save_to):
+        os.makedirs(save_dir, exist_ok=True)
+
+    if VERBOSE:
+        logger.info(f"Saving Cluster v.s. GT plot to {save_to!r}.")
+
+    fig.savefig(save_to, bbox_inches="tight", dpi=100)
     plt.close(fig)
-    print(f"Saved {output_path}")
