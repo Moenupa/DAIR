@@ -6,7 +6,6 @@ import torch
 
 from ..budget import assign_budget
 from ..cacheio import EmbeddingTypes, ProbTypes, ScoreTypes
-from ..constants import VERBOSE
 from ..ops import (
     calc_divbased_priority_cluster_probs,
     calc_scorebased_cluster_probs,
@@ -89,10 +88,9 @@ def select_cluster_stratified(
                 ccs_bins=bins,
             )
 
-        if VERBOSE:
-            logger.info(
-                f"Cluster {cluster_id}: budget={cluster_budget}, selected={local_mask.sum()}"
-            )
+        logger.info(
+            f"Cluster {cluster_id}: budget={cluster_budget}, selected={local_mask.sum()}"
+        )
 
         selection_mask[local_idxs[local_mask]] = True
 

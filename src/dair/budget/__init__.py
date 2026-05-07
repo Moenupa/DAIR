@@ -3,7 +3,6 @@ import warnings
 
 import torch
 
-from ..constants import VERBOSE
 from ..util import num_sample_by_clusterid
 from .uniform import assign_budget_uniform
 from .weighted import assign_budget_weighted
@@ -71,9 +70,8 @@ def assign_budget(
 
 
 def logging_wrapper(before: dict, after: dict):
-    if VERBOSE:
-        logger.info("Budget Allocation")
-        logger.info(f"- before: {before}")
-        logger.info(f"- after: {after}")
+    logger.info("Budget Allocation")
+    logger.info(f"- before: {before}")
+    logger.info(f"- after: {after}")
 
     return after

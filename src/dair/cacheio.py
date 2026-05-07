@@ -13,7 +13,7 @@ import torch
 from tqdm import tqdm
 from tqdm.contrib.concurrent import process_map
 
-from .constants import CACHE_DIR, VERBOSE, sanitize_splitname
+from .constants import CACHE_DIR
 from .dataio import load_dataset_by_partialID
 
 logger = logging.getLogger(__name__)
@@ -103,7 +103,6 @@ class CachePath:
         dataset_name: str | None = None,
         subset: str | None = None,
         filename: str | None = None,
-        split: str = "train",
         exactly_one: bool = False,
     ) -> list[str]:
         if all(
@@ -115,14 +114,13 @@ class CachePath:
             model_path=f"{model_name or '*'}/{model_id or '*'}",
             dataset_path=dataset_name or "*",
             subset=subset or "*",
-            split=split,
             filename=(filename or "*"),
             prepare_dir=False,
         )
         out = glob(glob_pattern)
-        if VERBOSE and not exactly_one:
+        if not exactly_one:
             logger.info(
-                f"Searching model_name={model_name!r}, model_id={model_id!r}, dataset_name={dataset_name!r}, subset={subset!r}, filename={filename!r}, split={split!r} found {len(out)} files."
+                f"Searching model_name={model_name!r}, model_id={model_id!r}, dataset_name={dataset_name!r}, subset={subset!r}, filename={filename!r} found {len(out)} files."
             )
             for o in out:
                 logger.debug(f"- {o}")
@@ -152,11 +150,9 @@ class CachePath:
         Returns:
             tuple[str, str | None]: before/after filepaths. after_filepath is None if `now==after`.
         """
-        split, model_name, model_id, dataset_name, subset, filename = (
+        model_name, model_id, dataset_name, subset, filename = (
             CachePath.parse_save_path(filepath)
         )
-        if split != "train":
-            warnings.warn(f"Expected 'train', got {split!r}.")
 
         def is_trained(x: str) -> bool:
             return dataset_name.lower() in x.lower() or subset.lower() in x.lower()
@@ -174,14 +170,12 @@ class CachePath:
             dataset_name=dataset_name,
             subset=subset,
             filename=filename,
-            split=split,
             exactly_one=True,
         )[0]
 
-        if VERBOSE:
-            logger.info(
-                f"Finding model before training: {filepath!r} -> {before_filepath!r}."
-            )
+        logger.debug(
+            f"Finding model before training: {filepath!r} -> {before_filepath!r}."
+        )
 
         if firstseen == len(continual_trained_on) - 1:
             return before_filepath, None
@@ -193,13 +187,11 @@ class CachePath:
             dataset_name=dataset_name,
             subset=subset,
             filename=filename,
-            split=split,
             exactly_one=True,
         )[0]
-        if VERBOSE:
-            logger.info(
-                f"Finding model after training: {filepath!r} -> {after_filepath!r}."
-            )
+        logger.debug(
+            f"Finding model after training: {filepath!r} -> {after_filepath!r}."
+        )
 
         return before_filepath, after_filepath
 
@@ -219,7 +211,7 @@ class CachePath:
         return list(paths)
 
     @staticmethod
-    def parse_save_path(save_path: str) -> tuple[str, str, str, str, str, str]:
+    def parse_save_path(save_path: str) -> tuple[str, str, str, str, str]:
         """Parse save path into breadcrumbs.
 
         Args:
@@ -236,15 +228,14 @@ class CachePath:
         if len(parts) < 6:
             raise ValueError(f"Invalid save path: {save_path!r}")
 
-        split, model_name, model_id, dataset_name, subset, filename = parts[-6:]
-        return split, model_name, model_id, dataset_name, subset, filename.rstrip(".pt")
+        model_name, model_id, dataset_name, subset, filename = parts[-5:]
+        return model_name, model_id, dataset_name, subset, filename.rstrip(".pt")
 
     @staticmethod
     def prepare_save_to(
         model_path: str,
         dataset_path: str,
         subset: str,
-        split: str,
         filename: str,
         prepare_dir: bool = True,
     ) -> str:
@@ -252,7 +243,6 @@ class CachePath:
 
         save_to = osp.join(
             CACHE_DIR,
-            sanitize_splitname(split),
             *model_id,
             osp.basename(dataset_path),
             subset,
@@ -281,8 +271,7 @@ def load_embedding_from_dataset(
         f"{CACHE_DIR}/precomputed_embedding/{dataset_id}/{split}/{embedding_key}.pt"
     )
     if osp.exists(cache_path):
-        if VERBOSE:
-            logger.info(f"Loading pre-computed embedding from cache: {cache_path!r}")
+        logger.info(f"Loading pre-computed embedding from cache: {cache_path!r}")
 
         return torch.load(cache_path)
 
@@ -322,7 +311,7 @@ def load_embeddings_or_scores(
 
     out: dict[tuple[str, str], dict[str, torch.Tensor]] = defaultdict(dict)
     for filepath, val in zip(cache_files, results):
-        _, model_name, model_id, dataset_name, subset, filename = (
+        model_name, model_id, dataset_name, subset, filename = (
             CachePath.parse_save_path(filepath)
         )
         out[(model_name, f"{dataset_name}@{subset}")][filename] = val
@@ -347,21 +336,18 @@ def load_embeddings_or_scores(
             v["perplexity"] = torch.exp(v["loss"])
 
     # logging all loaded keys and one value as example
-    if VERBOSE:
-        logger.info(f"Loaded {len(cache_files)} files from {len(out)} real clusters:")
-        for real_cluster_name, real_cluster_values in out.items():
-            logger.info(
-                f"- {real_cluster_name} ({len(real_cluster_values['embedding'])})"
-            )
+    logger.info(f"Loaded {len(cache_files)} files from {len(out)} real clusters:")
+    for real_cluster_name, real_cluster_values in out.items():
+        logger.info(f"- {real_cluster_name} ({len(real_cluster_values['embedding'])})")
 
-        logger.info("First cluster has <entry>: <shape>:")
-        first_val = next(iter(out.values()))
-        for score_k, score_val in first_val.items():
-            logger.info(
-                f"- {score_k}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"
-            )
+    logger.info("First cluster has <entry>: <shape>:")
+    first_val = next(iter(out.values()))
+    for score_k, score_val in first_val.items():
+        logger.info(
+            f"- {score_k}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"
+        )
 
-        logger.info(f"Model Count: {Counter(k[0] for k in out.keys())}")
-        logger.info(f"Dataset Count: {Counter(k[1] for k in out.keys())}")
+    logger.info(f"Model Count: {Counter(k[0] for k in out.keys())}")
+    logger.info(f"Dataset Count: {Counter(k[1] for k in out.keys())}")
 
     return dict(out)  # ty:ignore[invalid-return-type]

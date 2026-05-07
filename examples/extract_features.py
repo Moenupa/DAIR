@@ -1,3 +1,4 @@
+import logging
 import sys
 import warnings
 from collections import defaultdict
@@ -7,16 +8,19 @@ from math import ceil
 
 import pandas as pd
 import torch
+from datasets import load_dataset
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
 from dair.cacheio import CachePath
-from dair.dataio import load_dataset_with_caution
 from dair.extract_grads import get_features_and_gradients
 from dair.qwen3vl.format_msg import get_sft_inputs
 
 assert torch.cuda.is_available()
+
+
+logger = logging.getLogger(__name__)
 
 
 def extract_primitives(
@@ -24,28 +28,24 @@ def extract_primitives(
     dataset_path: str,
     subset: str,
     split: str = "train",
-    max_dataset_samples: int | None = None,
-    max_dataset_threshold: int | None = 60_000,
     batch_size: int = 1,
     overwrite: bool = False,
 ):
     if (
         glob(
             CachePath.prepare_save_to(
-                model_path, dataset_path, subset, split, "*", prepare_dir=False
+                model_path, dataset_path, subset, "*", prepare_dir=False
             )
         )
         and not overwrite
     ):
         raise RuntimeError("Output already exist. Re-compute by passing --overwrite.")
 
-    dataset = load_dataset_with_caution(
-        dataset_path,
-        subset,
-        split=split,
-        max_dataset_samples=max_dataset_samples,
-        max_dataset_threshold=max_dataset_threshold,
+    dataset = load_dataset(dataset_path, subset, split=split)
+    logger.info(
+        f"Loaded dataset {dataset_path}~{subset}@{split} with {len(dataset)} samples."
     )
+    logger.info(dataset)
 
     processor = AutoProcessor.from_pretrained(model_path)
     model = Qwen3VLForConditionalGeneration.from_pretrained(
@@ -82,7 +82,7 @@ def extract_primitives(
             continue
 
         file_path = CachePath.prepare_save_to(
-            model_path, dataset_path, subset, split, stat_name
+            model_path, dataset_path, subset, stat_name
         )
         if any(e is None for e in stat_list):
             # should not happen: some are good, some are None.
@@ -104,7 +104,7 @@ def extract_primitives(
 
 def get_breadcrumbs(filepaths: list[str]):
     for i in filepaths:
-        _, model_name, model_id, dataset_name, subset, _ = CachePath.parse_save_path(i)
+        model_name, model_id, dataset_name, subset, _ = CachePath.parse_save_path(i)
         # a tuple of (model, dataset)
         yield f"{model_name}/{model_id}", f"{dataset_name}@{subset}"
 
@@ -115,19 +115,18 @@ def print_progress():
     pd.set_option("display.max_columns", None)
     pd.set_option("display.float_format", lambda x: f"{x:.0f}")
 
-    for split in ["train", "test"]:
-        filepaths = CachePath.find_by_search(split=split)
-        df = pd.DataFrame(data=get_breadcrumbs(filepaths), columns=["model", split])
-        pivot = df.assign(count=1).pivot_table(
-            index="model",
-            columns=split,
-            values="count",
-            aggfunc="sum",
-        )
-        if pivot.empty:
-            continue
+    filepaths = CachePath.find_by_search(model_name="hf*")
+    df = pd.DataFrame(data=get_breadcrumbs(filepaths), columns=["model", "dataset"])
+    pivot = df.assign(count=1).pivot_table(
+        index="model",
+        columns="dataset",
+        values="count",
+        aggfunc="sum",
+    )
+    if pivot.empty:
+        return
 
-        print(pivot, end="\n\n")
+    print(pivot, end="\n\n")
 
 
 if __name__ == "__main__":

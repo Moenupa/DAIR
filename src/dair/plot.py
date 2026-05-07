@@ -7,7 +7,7 @@ from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 
 from .cacheio import CachePath, prepare_save_dir
-from .constants import SEED, VERBOSE
+from .constants import SEED
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ def get_1d_gt_labels_from_path(paths: list[str]) -> list[str]:
     models = []
     datasets = []
     for path in paths:
-        _, model_name, _, dataset_name, subset, _ = CachePath.parse_save_path(path)
+        model_name, _, dataset_name, subset, _ = CachePath.parse_save_path(path)
         models.append(model_name)
         datasets.append(f"{dataset_name}@{subset}")
 
@@ -43,13 +43,11 @@ def compute_tsne(
             "svd_solver": "randomized",
         }
     ) | {"random_state": SEED}
-    if VERBOSE:
-        logger.info(f"Running PCA with {pca_kwargs}")
+    logger.info(f"Running PCA with {pca_kwargs}")
     embeddings = PCA(**pca_kwargs).fit_transform(embeddings)
 
     tsne_kwargs: dict = (tsne_kwargs or {}) | {"random_state": SEED, "n_jobs": -1}
-    if VERBOSE:
-        logger.info(f"Running t-SNE with {tsne_kwargs}")
+    logger.info(f"Running t-SNE with {tsne_kwargs}")
     coords = TSNE(n_components=2, **tsne_kwargs).fit_transform(embeddings)
     return coords
 
@@ -94,10 +92,9 @@ def plot_tsne_against_selection(
 
     fig, ax = plt.subplots(figsize=(save_w, save_h))
     dot_alpha = auto_alpha(len(embeddings))
-    if VERBOSE:
-        logger.info(
-            f"Plotting t-SNE with {len(embeddings)} points, alpha={dot_alpha:.3f}"
-        )
+    logger.warning(
+        f"Plotting t-SNE with {len(embeddings)} points, alpha={dot_alpha:.3f}"
+    )
     sns.scatterplot(
         x=coords[:, 0],
         y=coords[:, 1],
@@ -129,8 +126,7 @@ def plot_tsne_against_selection(
 
     prepare_save_dir(save_to)
 
-    if VERBOSE:
-        logger.info(f"Saving t-SNE plot to {save_to!r} with size {save_w}x{save_h}in.")
+    logger.warning(f"Saving t-SNE plot to {save_to!r} with size {save_w}x{save_h}in.")
 
     fig.savefig(save_to, bbox_inches="tight", dpi=300)
     plt.close(fig)
@@ -183,8 +179,7 @@ def plot_cluster_gt_heatmap(
 
     prepare_save_dir(save_to)
 
-    if VERBOSE:
-        logger.info(f"Saving Cluster v.s. GT plot to {save_to!r}.")
+    logger.warning(f"Saving Cluster v.s. GT plot to {save_to!r}.")
 
     fig.savefig(save_to, bbox_inches="tight", dpi=100)
     plt.close(fig)

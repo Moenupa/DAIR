@@ -1,13 +1,6 @@
 import logging
 import os
 
-logging.basicConfig(
-    format="[%(levelname)s|%(asctime)s] %(filename)s:%(lineno)s >> %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-    level=logging.INFO,
-)
-logging.getLogger("httpx").setLevel(logging.WARNING)
-
 CACHE_DIR = os.getenv("CACHE_DIR", ".cache")
 SEED = int(os.getenv("SEED", "42"))
 
@@ -27,4 +20,14 @@ def is_env_enabled(env_var: str, default: str = "") -> bool:
     return os.getenv(env_var, default).lower() in ("1", "true", "yes")
 
 
-VERBOSE = is_env_enabled("VERBOSE")
+VERBOSE = logging.INFO if is_env_enabled("VERBOSE") else logging.WARN
+LOGGING_LV = None
+if _lv_from_env_var := os.getenv("LOGGING_LV"):
+    LOGGING_LV = int(_lv_from_env_var)
+
+logging.basicConfig(
+    format="[%(levelname)s|%(asctime)s] %(filename)s:%(lineno)s >> %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+    level=LOGGING_LV or VERBOSE,
+)
+logging.getLogger("httpx").setLevel(logging.WARN)

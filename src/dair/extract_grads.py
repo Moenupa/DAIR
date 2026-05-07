@@ -57,10 +57,8 @@ def get_features_and_gradients(
         # gradients: similar to features, but may be None
         if h_state.grad is not None:
             out[f"grad_tokenmean_{layername}"] = h_state.grad.mean(1).detach().cpu()
-            out[f"grad_tokenlast_{layername}"] = h_state.grad[:, -1, :].detach().cpu()
         else:
             out[f"grad_tokenmean_{layername}"] = None
-            out[f"grad_tokenlast_{layername}"] = None
 
     # logits are large, so we save second-order features derived from logits, e.g., entropy, El2N
     # logits (batch, seq_len, vocab_size)

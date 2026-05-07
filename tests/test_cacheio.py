@@ -11,7 +11,7 @@ from dair.cacheio import (
 @pytest.fixture()
 def sample_out():
     return load_embeddings_or_scores(
-        [".cache/train/hf"], path_incl_regex=[".*PathVQA.*"], max_workers=0
+        [".cache/hf"], path_incl_regex=[".*PathVQA.*"], max_workers=0
     )
 
 
@@ -33,7 +33,7 @@ def test_load_embeddings_or_scores_types(sample_out: dict, eb_or_score_type: str
 
 if __name__ == "__main__":
     out = load_embeddings_or_scores(
-        [".cache/train/hf:imagenet-r_train:iconqa_train:pathvqa_train"],
+        [".cache/hf:imagenet-r_train:iconqa_train:pathvqa_train"],
         path_incl_regex=[".*PathVQA.*", ".*IconQA.*"],
         max_workers=0,
     )
