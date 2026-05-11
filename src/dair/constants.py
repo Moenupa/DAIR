@@ -1,6 +1,8 @@
 import logging
 import os
 
+from rich.logging import RichHandler
+
 CACHE_DIR = os.getenv("CACHE_DIR", ".cache")
 SEED = int(os.getenv("SEED", "42"))
 
@@ -26,8 +28,13 @@ if _lv_from_env_var := os.getenv("LOGGING_LV"):
     LOGGING_LV = int(_lv_from_env_var)
 
 logging.basicConfig(
-    format="[%(levelname)s|%(asctime)s] %(filename)s:%(lineno)s >> %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
+    format="%(message)s",
     level=LOGGING_LV or VERBOSE,
+    handlers=[RichHandler(rich_tracebacks=True)],
 )
 logging.getLogger("httpx").setLevel(logging.WARN)
+
+DEFAULT_DATASET = os.getenv("DATASET_PATH", "")
+EXCLUDED_SUBSETS = os.getenv("EXCL_SUBSETS", "").split(",")
+
+TASK_SEQ = os.getenv("TASK_SEQ", "").split(",")

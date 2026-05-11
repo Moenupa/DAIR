@@ -6,6 +6,8 @@ check_dirs := src tests examples
 TOOL := $(shell command -v uv >/dev/null 2>&1 && echo "uvx" || echo "")
 RUN := $(shell command -v uv >/dev/null 2>&1 && echo "uv run --env-file .env --no-sync" || echo "")
 
+all: style quality
+
 style-check:
 	$(TOOL) ruff check $(check_dirs)
 	$(TOOL) ruff format --check $(check_dirs)
@@ -19,6 +21,3 @@ quality:
 
 test:
 	$(RUN) pytest tests -n 8 --import-mode=importlib
-
-progress:
-	$(RUN) prep/progress.py

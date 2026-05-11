@@ -316,8 +316,8 @@ def load_embeddings_or_scores(
         )
         out[(model_name, f"{dataset_name}@{subset}")][filename] = val
 
-        # if the model has been trained, and load before/after grads
-        if ":" in model_name and "grad" in filename:
+        # if the model has ever seen this dataset, and load before/after grads
+        if subset.lower() in model_name and "grad" in filename:
             before_path, after_path = CachePath.find_path_before_and_after_training(
                 filepath
             )
@@ -336,15 +336,15 @@ def load_embeddings_or_scores(
             v["perplexity"] = torch.exp(v["loss"])
 
     # logging all loaded keys and one value as example
-    logger.info(f"Loaded {len(cache_files)} files from {len(out)} real clusters:")
-    for real_cluster_name, real_cluster_values in out.items():
-        logger.info(f"- {real_cluster_name} ({len(real_cluster_values['embedding'])})")
+    logger.info(f"Loaded {len(cache_files)} files as {len(out)} Keys:")
+    for real_key, real_values in out.items():
+        logger.info(f"- {real_key} ({len(real_values['embedding'])})")
 
-    logger.info("First cluster has <entry>: <shape>:")
+    logger.info("First key has <entry>: <shape>:")
     first_val = next(iter(out.values()))
     for score_k, score_val in first_val.items():
         logger.info(
-            f"- {score_k}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"
+            f"- {score_k!r}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"
         )
 
     logger.info(f"Model Count: {Counter(k[0] for k in out.keys())}")
