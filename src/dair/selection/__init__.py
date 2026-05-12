@@ -6,6 +6,7 @@ import torch
 
 from ..budget import assign_budget
 from ..cacheio import EmbeddingTypes, ProbTypes, ScoreTypes
+from ..constants import SEED
 from ..ops import (
     calc_divbased_priority_cluster_probs,
     calc_scorebased_cluster_probs,
@@ -97,6 +98,30 @@ def select_cluster_stratified(
     return selection_mask
 
 
+def _select_with_method(
+    scores: torch.Tensor,
+    embeddings: torch.Tensor,
+    budget: int,
+    method: IntraClusterSelection,
+    seed: int | None = None,
+    ccs_bins: int = 50,
+) -> np.ndarray:
+    n_samples = len(scores)
+
+    if method == IntraClusterSelection.rand:
+        return random_selection(n_samples, budget, seed=seed)
+    if method == IntraClusterSelection.semdedup:
+        return semdedup(embeddings, budget).cpu().numpy()
+
+    return score_based_selection(
+        method,  # ty:ignore[invalid-argument-type]
+        scores,
+        budget,
+        seed=seed,
+        ccs_bins=ccs_bins,
+    )
+
+
 def select_samples_by_clustering(
     per_model_stats: dict[
         tuple[str, str], dict[EmbeddingTypes | ScoreTypes | ProbTypes, torch.Tensor]
@@ -148,3 +173,150 @@ def select_samples_by_clustering(
         per_cluster_probs=cluster_probs,
     )
     return per_sample_clusterid, selection_mask
+
+
+def _match_sample_count(values: torch.Tensor, target_len: int) -> torch.Tensor:
+    if values.shape[0] == target_len:
+        return values
+    if values.shape[0] < target_len:
+        idxs = torch.randint(
+            0,
+            values.shape[0],
+            (target_len,),
+            device=values.device,
+        )
+        return values[idxs]
+    idxs = torch.randperm(values.shape[0], device=values.device)[:target_len]
+    return values[idxs]
+
+
+def select_samples_by_grad_difference(
+    per_model_stats: dict[
+        tuple[str, str], dict[EmbeddingTypes | ScoreTypes | ProbTypes, torch.Tensor]
+    ],
+    budget: float,
+    n_clusters: int,
+    # scores of shape (n_samples,)
+    method: IntraClusterSelection = IntraClusterSelection.mid,
+) -> tuple[torch.Tensor, np.ndarray]:
+    _per_model_stats = dict(per_model_stats)
+
+    # be aware: different dataset may have different num of samples.
+    new_task_key = get_new_task_key(_per_model_stats)
+    new_task_values = _per_model_stats.pop(new_task_key)
+    logger.info(f"[oldnew] split 1. {new_task_key} 2. {_per_model_stats.keys()}")
+
+    composite_scores = []
+    old_embeddings = []
+    # stage 1: calculate continual-learning metrics for each sample in the old datasets and then select from old datasets
+    for (_m, _d), v in _per_model_stats.items():
+        model_seen = _m.lower()
+        each_dataset = _d.split("@")[-1].lower()
+
+        if each_dataset not in model_seen:
+            logger.warning(f"skipping {_m} {_d}")
+            continue
+
+        logger.info(f"loading {_m} {_d}")
+        # each value has one or three keys:
+        # - for the current model M0:D1:D2 (i.e. grad(M0, seen_dataset_sample))
+        #   grad_tokenmean_layer_n
+        # - just before learning a seen dataset (e.g. for D1, it is grad(M0, seen_dataset_sample))
+        #   f"prev_grad_tokenmean_layer_n" (if model has seen the dataset before)
+        # - just after learning a seen dataset (i.e. for D1, it is grad(M0:D1, seen_dataset_sample))
+        #   f"next_grad_tokenmean_layer_n" (if model has seen the dataset before)
+
+        # compute: (you may choose a random new_dataset_sample for each seen_dataset_sample)
+
+        # 1. interference:
+        #   -cos(grad(M0:D1:D2, seen_dataset_sample), grad(M0:D1:D2, new_dataset_sample))
+        # 2. drift:
+        #   cos(grad(M0:D1:D2, seen_dataset_sample), grad(M0:D1, seen_dataset_sample))
+        #   - cos(grad(M0:D1:D2, seen_dataset_sample), grad(M0, seen_dataset_sample))
+        # 3. rarity: -cos(grad(M0:D1:D2, seen_dataset_sample), grad(M0, seen_dataset_sample))
+        #   calculate
+        g_old_current = v[EmbeddingTypes.grad_tokenmean_layer_n]
+        g_old_beforelearn = v[f"prev_{EmbeddingTypes.grad_tokenmean_layer_n}"]  # ty:ignore[invalid-argument-type]
+        g_old_afterlearn = v[f"next_{EmbeddingTypes.grad_tokenmean_layer_n}"]  # ty:ignore[invalid-argument-type]
+        old_embeddings.append(g_old_current)
+
+        # select new_task_sample for each old sample to form a tensor of shape (n_samples, embedding_dim)
+        g_new_current = _match_sample_count(
+            new_task_values[EmbeddingTypes.grad_tokenmean_layer_n],
+            g_old_current.shape[0],
+        )
+
+        interference = -torch.cosine_similarity(g_old_current, g_new_current)
+        drift = torch.cosine_similarity(
+            g_old_current, g_old_beforelearn
+        ) - torch.cosine_similarity(g_old_current, g_old_afterlearn)
+        rarity = -torch.cosine_similarity(g_old_current, g_old_beforelearn)
+
+        composite_score = interference + drift + rarity
+        composite_scores.append(composite_score)
+
+    # then use this score to do old sample selection, 5% of the total
+    assert len(composite_scores) > 0
+    composite_scores = torch.cat(composite_scores, dim=0)
+    grad_seen_current = torch.cat(old_embeddings, dim=0)
+    old_per_sample_clusterid, _ = get_cluster_ids_and_centers(
+        grad_seen_current, n_clusters=n_clusters, seed=SEED
+    )
+    old_dataset_selection_mask = select_cluster_stratified(
+        per_sample_clusterid=old_per_sample_clusterid,
+        budget=int(len(composite_scores) * budget),
+        method=method,
+        scores=composite_scores,
+        embeddings=grad_seen_current,
+        seed=SEED,
+    )
+
+    # stage 2: determine "new task samples" that are less destructive
+    # and now we are using interference.
+    g_new_current = new_task_values[EmbeddingTypes.grad_tokenmean_layer_n]
+    if grad_seen_current is None or len(grad_seen_current) == 0:
+        new_interference = torch.zeros(len(g_new_current), device=g_new_current.device)
+    else:
+        g_old_for_new = _match_sample_count(grad_seen_current, len(g_new_current))
+        new_interference = -torch.cosine_similarity(g_new_current, g_old_for_new)
+
+    new_dataset_selection_mask = _select_with_method(
+        new_interference,
+        g_new_current,
+        int(len(g_new_current) * (1 - budget)),
+        method=method,
+        seed=SEED,
+    )
+
+    # concat, respecting: index of new_task_key in per_model_stats
+    start_idx = 0
+    old_start_idx = 0
+    final_selection_mask = np.zeros(
+        len(composite_scores) + len(g_new_current), dtype=bool
+    )
+    for k, v in per_model_stats.items():
+        n_samples = len(v[EmbeddingTypes.grad_tokenmean_layer_n])
+        if k == new_task_key:
+            final_selection_mask[start_idx : start_idx + n_samples] = (
+                new_dataset_selection_mask[:n_samples]
+            )
+        else:
+            final_selection_mask[start_idx : start_idx + n_samples] = (
+                old_dataset_selection_mask[old_start_idx : old_start_idx + n_samples]
+            )
+            old_start_idx += n_samples
+
+        start_idx += n_samples
+
+    return old_per_sample_clusterid, final_selection_mask
+
+
+def get_new_task_key(per_model_stats: dict[tuple[str, str], dict]) -> tuple[str, str]:
+    """Get the new task key that is being learned in this round."""
+    for (_m, _d), v in per_model_stats.items():
+        model_seen = _m.lower()
+        each_dataset = _d.split("@")[-1].lower()
+        if each_dataset not in model_seen:
+            return (_m, _d)
+
+    raise ValueError("No valid task key found in per_model_stats")

@@ -26,8 +26,10 @@ def score_based_selection(
 ):
     if budget <= 0:
         raise ValueError(f"Budget must be positive, got {budget}.")
-    if budget >= len(scores):
+    if budget > len(scores):
         raise ValueError(f"Budget {budget} exceeds number of samples {len(scores)}.")
+    if budget == len(scores):
+        return np.ones(len(scores), dtype=bool)
 
     scores_np = scores.cpu().float().numpy()
     match method:

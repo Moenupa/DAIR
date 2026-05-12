@@ -33,6 +33,8 @@ class EmbeddingTypes(StrEnum):
     grad_tokenmean_layer_n = auto()
     embedding = auto()
 
+    grad_diff = auto()
+
 
 class ScoreTypes(StrEnum):
     """All supported score‑type identifiers."""
