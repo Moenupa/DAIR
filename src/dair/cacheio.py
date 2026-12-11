@@ -163,7 +163,7 @@ class CachePath:
             f"Model {model_name} should be trained on dataset {dataset_name}@{subset}"
         )
         continual_trained_on = model_name.split(":")
-        firstseen = [i for i, b in enumerate(continual_trained_on) if is_trained(b)][0]
+        firstseen = next(i for i, b in enumerate(continual_trained_on) if is_trained(b))
 
         before_model_name = ":".join(continual_trained_on[:firstseen])
         before_filepath = CachePath.find_by_search(
@@ -313,8 +313,8 @@ def load_embeddings_or_scores(
 
     out: dict[tuple[str, str], dict[str, torch.Tensor]] = defaultdict(dict)
     for filepath, val in zip(cache_files, results):
-        model_name, model_id, dataset_name, subset, filename = (
-            CachePath.parse_save_path(filepath)
+        model_name, _, dataset_name, subset, filename = CachePath.parse_save_path(
+            filepath
         )
         out[(model_name, f"{dataset_name}@{subset}")][filename] = val
 
@@ -349,7 +349,7 @@ def load_embeddings_or_scores(
             f"- {score_k!r}: {score_val.shape if isinstance(score_val, torch.Tensor) else len(score_val)}"
         )
 
-    logger.info(f"Model Count: {Counter(k[0] for k in out.keys())}")
-    logger.info(f"Dataset Count: {Counter(k[1] for k in out.keys())}")
+    logger.info(f"Model Count: {Counter(k[0] for k in out)}")
+    logger.info(f"Dataset Count: {Counter(k[1] for k in out)}")
 
-    return dict(out)  # ty:ignore[invalid-return-type]
+    return dict(out)  # ty:ignore[invalid-explicit-return]

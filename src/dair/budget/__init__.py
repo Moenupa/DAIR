@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 def assign_budget(
     per_sample_clusterid: torch.Tensor,
-    budget: int | float,
+    budget: float,
     per_cluster_probs: torch.Tensor | None = None,
 ) -> dict[int, int]:
     """Assign a sample budget to each cluster.

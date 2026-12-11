@@ -72,12 +72,12 @@ def convert_messages_to_sft_inputs(
     messages: list[list[dict]],
     processor: "ProcessorMixin",
 ) -> dict[str, torch.Tensor]:
-    tokenizer = processor.tokenizer  # ty:ignore[unresolved-attribute]
+    tokenizer = processor.tokenizer  # ty:ignore[missing-attribute]
     text_prompts = [
         processor.apply_chat_template(m, tokenize=False, add_generation_prompt=False)
         for m in messages
     ]
-    images, _ = process_vision_info(messages, image_patch_size=16)  # ty:ignore[invalid-assignment]
+    images, _ = process_vision_info(messages, image_patch_size=16)
     inputs = processor(
         text=text_prompts,
         images=images,

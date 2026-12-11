@@ -31,7 +31,7 @@ class IntraClusterSelection(StrEnum):
 
 def select_cluster_stratified(
     per_sample_clusterid: torch.Tensor,
-    budget: int | float,
+    budget: float,
     method: IntraClusterSelection = IntraClusterSelection.rand,
     scores: torch.Tensor | None = None,
     embeddings: torch.Tensor | None = None,
@@ -126,7 +126,7 @@ def select_samples_by_clustering(
     per_model_stats: dict[
         tuple[str, str], dict[EmbeddingTypes | ScoreTypes | ProbTypes, torch.Tensor]
     ],
-    budget: int | float,
+    budget: float,
     n_clusters: int,
     method: IntraClusterSelection = IntraClusterSelection.rand,
     # embeddings of shape (n_samples, embedding_dim)
@@ -313,7 +313,7 @@ def select_samples_by_grad_difference(
 
 def get_new_task_key(per_model_stats: dict[tuple[str, str], dict]) -> tuple[str, str]:
     """Get the new task key that is being learned in this round."""
-    for (_m, _d), v in per_model_stats.items():
+    for _m, _d in per_model_stats:
         model_seen = _m.lower()
         each_dataset = _d.split("@")[-1].lower()
         if each_dataset not in model_seen:

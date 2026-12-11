@@ -22,7 +22,7 @@ def is_env_enabled(env_var: str, default: str = "") -> bool:
     return os.getenv(env_var, default).lower() in ("1", "true", "yes")
 
 
-VERBOSE = logging.INFO if is_env_enabled("VERBOSE") else logging.WARN
+VERBOSE = logging.INFO if is_env_enabled("VERBOSE") else logging.WARNING
 LOGGING_LV = None
 if _lv_from_env_var := os.getenv("LOGGING_LV"):
     LOGGING_LV = int(_lv_from_env_var)
@@ -32,7 +32,7 @@ logging.basicConfig(
     level=LOGGING_LV or VERBOSE,
     handlers=[RichHandler(rich_tracebacks=True)],
 )
-logging.getLogger("httpx").setLevel(logging.WARN)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 DEFAULT_DATASET = os.getenv("DATASET_PATH", "")
 EXCLUDED_SUBSETS = os.getenv("EXCL_SUBSETS", "").split(",")
